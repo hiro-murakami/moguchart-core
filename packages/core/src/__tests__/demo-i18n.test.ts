@@ -78,6 +78,20 @@ describe('DemoTexts (collapse/expand)', () => {
     expect(enTexts.presetSpreadsheetGrid).toBeTruthy()
     expect(jaTexts.presetHourlySchedule).toBeTruthy()
     expect(enTexts.presetHourlySchedule).toBeTruthy()
+
+    // コンパクト設定パネル・タブ用テキスト
+    expect(jaTexts.settingsButton).toBe('詳細設定')
+    expect(enTexts.settingsButton).toBe('Settings')
+    expect(jaTexts.tabDisplaySize).toBeTruthy()
+    expect(enTexts.tabDisplaySize).toBeTruthy()
+    expect(jaTexts.tabCalendar).toBeTruthy()
+    expect(enTexts.tabCalendar).toBeTruthy()
+    expect(jaTexts.tabBehavior).toBeTruthy()
+    expect(enTexts.tabBehavior).toBeTruthy()
+    expect(jaTexts.tabTracking).toBeTruthy()
+    expect(enTexts.tabTracking).toBeTruthy()
+    expect(jaTexts.tabGrid).toBeTruthy()
+    expect(enTexts.tabGrid).toBeTruthy()
   })
 })
 

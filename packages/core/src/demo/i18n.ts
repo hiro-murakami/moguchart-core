@@ -99,7 +99,24 @@ export interface DemoTexts {
   undoTitle: string
   redoTitle: string
   excelFilename: string
-  // セクションタイトル
+  // セクションタイトル・設定パネルタブ
+  settingsButton: string
+  closeSettings: string
+  tabDisplaySize: string
+  tabCalendar: string
+  tabBehavior: string
+  tabTracking: string
+  tabGrid: string
+  showCriticalPath: string
+  autoScheduleLabel: string
+  scheduleModeLabel: string
+  constraintShadeLabel: string
+  clampConstraintLabel: string
+  cursorLine: string
+  lineStyle: string
+  lineCurve: string
+  lineOrthogonal: string
+  monthWidth: string
   sectionCalendar: string
   sectionBehavior: string
   sectionProgress: string
@@ -292,6 +309,23 @@ export const jaTexts: DemoTexts = {
   undoTitle: '元に戻す (Cmd+Z / Ctrl+Z)',
   redoTitle: 'やり直す (Cmd+Shift+Z / Ctrl+Y)',
   excelFilename: '工程表',
+  settingsButton: '詳細設定',
+  closeSettings: '設定パネルを閉じる',
+  tabDisplaySize: '表示・サイズ',
+  tabCalendar: 'カレンダー・稼働日',
+  tabBehavior: '操作・スケジュール',
+  tabTracking: '進捗・予実・期限',
+  tabGrid: 'データグリッド',
+  showCriticalPath: 'クリティカルパス強調',
+  autoScheduleLabel: '自動スケジュール連動',
+  scheduleModeLabel: '連動モード:',
+  constraintShadeLabel: '制約範囲シェード (SNET/FNLT)',
+  clampConstraintLabel: '制約境界でクランプ',
+  cursorLine: 'カーソル線',
+  lineStyle: '接続線:',
+  lineCurve: '曲線',
+  lineOrthogonal: '直線',
+  monthWidth: '月幅:',
   sectionCalendar: 'カレンダー表示',
   sectionBehavior: '動作設定',
   sectionProgress: '進捗管理',
@@ -544,6 +578,23 @@ export const enTexts: DemoTexts = {
   undoTitle: 'Undo (Cmd+Z / Ctrl+Z)',
   redoTitle: 'Redo (Cmd+Shift+Z / Ctrl+Y)',
   excelFilename: 'gantt-chart',
+  settingsButton: 'Settings',
+  closeSettings: 'Close settings panel',
+  tabDisplaySize: 'Display & Sizing',
+  tabCalendar: 'Calendar & Working Days',
+  tabBehavior: 'Interaction & Schedule',
+  tabTracking: 'Progress, Baseline & Deadline',
+  tabGrid: 'Data Grid',
+  showCriticalPath: 'Highlight Critical Path',
+  autoScheduleLabel: 'Auto Schedule',
+  scheduleModeLabel: 'Schedule Mode:',
+  constraintShadeLabel: 'Constraint Shade (SNET/FNLT)',
+  clampConstraintLabel: 'Clamp on Constraint',
+  cursorLine: 'Cursor Line',
+  lineStyle: 'Line Style:',
+  lineCurve: 'Curve',
+  lineOrthogonal: 'Orthogonal',
+  monthWidth: 'Month Width:',
   sectionCalendar: 'Calendar',
   sectionBehavior: 'Behavior',
   sectionProgress: 'Progress Management',
