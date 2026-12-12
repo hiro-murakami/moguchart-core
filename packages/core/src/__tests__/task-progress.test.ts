@@ -499,4 +499,226 @@ describe('Task Progress Management', () => {
       expect(event.detail.progress).toBe(50)
     })
   })
+
+  describe('Progress Handle Placement & Overlap Avoidance', () => {
+    let bar: GanttBarElement
+    const baseOption: GanttChartOption = {
+      calendar: {
+        start: new Date('2024-01-01T00:00:00'),
+        end: new Date('2024-01-31T00:00:00'),
+        pxPerDay: 50,
+      },
+      bar: {
+        height: 28,
+        margin: 4,
+      },
+      progress: {
+        enabled: true,
+        editable: true,
+      },
+    }
+
+    beforeEach(async () => {
+      bar = new GanttBarElement()
+      bar.option = baseOption
+      bar.task = {
+        id: 'task-1',
+        name: 'Task 1',
+        start: new Date('2024-01-02T00:00:00'),
+        end: new Date('2024-01-06T00:00:00'),
+        progress: 50,
+      }
+      document.body.appendChild(bar)
+      await bar.updateComplete
+    })
+
+    afterEach(() => {
+      bar.remove()
+    })
+
+    it('offsets progress knob to straddle bottom edge without intruding deep into bar interior', () => {
+      const cssText = GanttBarElement.styles.toString()
+      const knobBlock = cssText.match(/\.handle-progress-knob\s*\{([^}]*)\}/)?.[1] ?? ''
+      const knobBeforeBlock = cssText.match(/\.handle-progress-knob::before\s*\{([^}]*)\}/)?.[1] ?? ''
+
+      expect(knobBlock).toContain('margin-bottom: -7px')
+      expect(knobBeforeBlock).toContain('top: -1px')
+      expect(knobBeforeBlock).toContain('bottom: -5px')
+
+      // DOM order: .handle-progress comes after .handle-left / .handle-right for sibling hover feedback
+      const taskGroup = bar.shadowRoot?.querySelector('.task-group') as HTMLElement
+      const children = Array.from(taskGroup.children)
+      const rightResizeIdx = children.findIndex((el) => el.classList.contains('handle-right'))
+      const progressIdx = children.findIndex((el) => el.classList.contains('handle-progress'))
+      expect(rightResizeIdx).toBeGreaterThanOrEqual(0)
+      expect(progressIdx).toBeGreaterThan(rightResizeIdx)
+    })
+
+    it('marks progress handle with at-start or at-end classes at 0% and 100%', async () => {
+      let handle = bar.shadowRoot?.querySelector('.handle-progress') as HTMLElement
+      expect(handle.classList.contains('at-start')).toBe(false)
+      expect(handle.classList.contains('at-end')).toBe(false)
+
+      bar.task = { ...bar.task, progress: 0 }
+      await bar.updateComplete
+      handle = bar.shadowRoot?.querySelector('.handle-progress') as HTMLElement
+      expect(handle.classList.contains('at-start')).toBe(true)
+      expect(handle.classList.contains('at-end')).toBe(false)
+
+      bar.task = { ...bar.task, progress: 100 }
+      await bar.updateComplete
+      handle = bar.shadowRoot?.querySelector('.handle-progress') as HTMLElement
+      expect(handle.classList.contains('at-start')).toBe(false)
+      expect(handle.classList.contains('at-end')).toBe(true)
+    })
+
+    it('flips progress handle to top edge by default when bottom baseline is active', async () => {
+      bar.option = {
+        ...baseOption,
+        baseline: {
+          enabled: true,
+          position: 'bottom',
+        },
+      }
+      bar.task = {
+        ...bar.task,
+        baseline: {
+          start: new Date('2024-01-02T00:00:00'),
+          end: new Date('2024-01-05T00:00:00'),
+        },
+      }
+      await bar.updateComplete
+
+      let handle = bar.shadowRoot?.querySelector('.handle-progress') as HTMLElement
+      expect(handle.classList.contains('flip-top')).toBe(true)
+
+      // When baseline is at top, keep progress handle at bottom by default
+      bar.option = {
+        ...baseOption,
+        baseline: {
+          enabled: true,
+          position: 'top',
+        },
+      }
+      await bar.updateComplete
+      handle = bar.shadowRoot?.querySelector('.handle-progress') as HTMLElement
+      expect(handle.classList.contains('flip-top')).toBe(false)
+    })
+
+    it('flips progress handle to top edge when bar is near bottom of viewport or scroll container', async () => {
+      const origInnerHeight = window.innerHeight
+      Object.defineProperty(window, 'innerHeight', { value: 600, configurable: true })
+
+      try {
+        const mockChart = document.createElement('gantt-chart') as HTMLElement & { calendarHeight?: number }
+        mockChart.calendarHeight = 50
+        const chartShadow = mockChart.attachShadow({ mode: 'open' })
+        const scrollContainer = document.createElement('div')
+        scrollContainer.className = 'scroll-container'
+        Object.defineProperty(scrollContainer, 'clientHeight', { value: 383, configurable: true })
+        chartShadow.appendChild(scrollContainer)
+
+        bar.remove()
+        scrollContainer.appendChild(bar)
+        await bar.updateComplete
+
+        vi.spyOn(mockChart, 'getBoundingClientRect').mockReturnValue({
+          left: 0,
+          top: 100,
+          right: 800,
+          bottom: 500,
+          width: 800,
+          height: 400,
+          x: 0,
+          y: 100,
+          toJSON: () => {},
+        })
+        vi.spyOn(scrollContainer, 'getBoundingClientRect').mockReturnValue({
+          left: 0,
+          top: 100,
+          right: 800,
+          bottom: 500,
+          width: 800,
+          height: 400,
+          x: 0,
+          y: 100,
+          toJSON: () => {},
+        })
+
+        const taskGroup = bar.shadowRoot?.querySelector('.task-group') as HTMLElement
+
+        // Plenty of space below (visible bottom = 100 + 383 = 483, bar bottom = 250 -> 233px)
+        const rectSpy = vi.spyOn(taskGroup, 'getBoundingClientRect').mockReturnValue({
+          left: 100,
+          top: 222,
+          right: 300,
+          bottom: 250,
+          width: 200,
+          height: 28,
+          x: 100,
+          y: 222,
+          toJSON: () => {},
+        })
+
+        taskGroup.dispatchEvent(new MouseEvent('mouseenter'))
+        await bar.updateComplete
+        let handle = bar.shadowRoot?.querySelector('.handle-progress') as HTMLElement
+        expect(handle.classList.contains('flip-top')).toBe(false)
+
+        // Near bottom of visible scroll container (above horizontal scrollbar at y=483, bar bottom = 479 -> 4px left)
+        rectSpy.mockReturnValue({
+          left: 100,
+          top: 451,
+          right: 300,
+          bottom: 479,
+          width: 200,
+          height: 28,
+          x: 100,
+          y: 451,
+          toJSON: () => {},
+        })
+
+        taskGroup.dispatchEvent(new MouseEvent('mouseenter'))
+        await bar.updateComplete
+        handle = bar.shadowRoot?.querySelector('.handle-progress') as HTMLElement
+        expect(handle.classList.contains('flip-top')).toBe(true)
+
+        // Also flips when sticky grid-footer-row blocks space below
+        const footerRow = document.createElement('div')
+        footerRow.className = 'grid-footer-row'
+        chartShadow.appendChild(footerRow)
+        vi.spyOn(footerRow, 'getBoundingClientRect').mockReturnValue({
+          left: 0,
+          top: 440,
+          right: 800,
+          bottom: 483,
+          width: 800,
+          height: 43,
+          x: 0,
+          y: 440,
+          toJSON: () => {},
+        })
+        rectSpy.mockReturnValue({
+          left: 100,
+          top: 408,
+          right: 300,
+          bottom: 436,
+          width: 200,
+          height: 28,
+          x: 100,
+          y: 408,
+          toJSON: () => {},
+        })
+
+        taskGroup.dispatchEvent(new MouseEvent('mouseenter'))
+        await bar.updateComplete
+        handle = bar.shadowRoot?.querySelector('.handle-progress') as HTMLElement
+        expect(handle.classList.contains('flip-top')).toBe(true)
+
+        mockChart.remove()
+      } finally {
+        Object.defineProperty(window, 'innerHeight', { value: origInnerHeight, configurable: true })
+      }
+    })
+  })
 })

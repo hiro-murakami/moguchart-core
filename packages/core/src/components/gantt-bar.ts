@@ -51,6 +51,7 @@ export class GanttBarElement extends LitElement {
   @property({ type: Boolean, reflect: true, attribute: 'touch-active' }) touchActive = false
   @state() private _dragProgress: number | null = null
   @state() private _isDraggingProgress = false
+  @state() private _progressHandlePlacement: 'auto' | 'top' | 'bottom' = 'auto'
   @state() private _dragDeadline: Date | null = null
   @state() private _isDraggingDeadline = false
   private _currentDragCursor: string | null = null
@@ -59,6 +60,8 @@ export class GanttBarElement extends LitElement {
   private _longPressTimer: number | null = null
   private _wasDragging = false
   private _connectorEdgeThreshold = 30
+  /** 進捗ノブを上下に表示するために必要な最小クリアランス (px) */
+  private static readonly PROGRESS_HANDLE_CLEARANCE = 12
 
   static styles = css`
     :host {
@@ -84,6 +87,9 @@ export class GanttBarElement extends LitElement {
       z-index: 3;
       user-select: none;
       -webkit-user-select: none;
+    }
+    :host([selected]) .task-group {
+      z-index: 4;
     }
     .task-group:hover {
       z-index: 50;
@@ -403,10 +409,17 @@ export class GanttBarElement extends LitElement {
       opacity: 0;
       transition: opacity 0.15s ease;
     }
+    .handle-progress.flip-top {
+      justify-content: flex-start;
+    }
     .task-group:hover .handle-progress,
     :host([touch-active][selected]) .handle-progress,
     .handle-progress.dragging {
       opacity: 1;
+    }
+    .handle-left:hover ~ .handle-progress:not(.dragging),
+    .handle-right:hover ~ .handle-progress:not(.dragging) {
+      opacity: 0.35;
     }
     @media (pointer: coarse) {
       :host([selected]) .handle-progress {
@@ -422,15 +435,21 @@ export class GanttBarElement extends LitElement {
       background: rgba(255, 255, 255, 0.9);
       box-shadow: 0 0 2px rgba(0, 0, 0, 0.7);
       pointer-events: none;
+      transition: opacity 0.15s ease;
+    }
+    .handle-progress.at-start:not(.dragging) .handle-progress-line,
+    .handle-progress.at-end:not(.dragging) .handle-progress-line {
+      opacity: 0;
     }
     .handle-progress-knob {
       position: relative;
-      width: 8px;
-      height: 10px;
-      margin-bottom: 1px;
+      box-sizing: border-box;
+      width: 10px;
+      height: 11px;
+      margin-bottom: -7px;
       background: var(--moguchart-progress-handle, #3b82f6);
       border: 1.5px solid #ffffff;
-      border-radius: 2px;
+      border-radius: 5px 5px 2px 2px;
       box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
       transition: transform 0.15s ease, background-color 0.15s ease;
       pointer-events: auto;
@@ -438,19 +457,66 @@ export class GanttBarElement extends LitElement {
       z-index: 1;
       touch-action: none;
     }
+    .handle-progress.flip-top .handle-progress-knob {
+      margin-bottom: 0;
+      margin-top: -7px;
+      border-radius: 2px 2px 5px 5px;
+    }
     .handle-progress-knob::before {
       content: '';
       position: absolute;
-      inset: -4px -5px;
+      top: -1px;
+      bottom: -5px;
+      left: -4px;
+      right: -4px;
+    }
+    .handle-progress.flip-top .handle-progress-knob::before {
+      top: -5px;
+      bottom: -1px;
+    }
+    .handle-progress.at-start .handle-progress-knob::before {
+      left: 0;
+    }
+    .handle-progress.at-end .handle-progress-knob::before {
+      right: 0;
+    }
+    :host([touch-active]) .handle-progress-knob::before {
+      top: -2px;
+      bottom: -9px;
+      left: -8px;
+      right: -8px;
+    }
+    :host([touch-active]) .handle-progress.flip-top .handle-progress-knob::before {
+      top: -9px;
+      bottom: -2px;
+    }
+    :host([touch-active]) .handle-progress.at-start .handle-progress-knob::before {
+      left: -2px;
+    }
+    :host([touch-active]) .handle-progress.at-end .handle-progress-knob::before {
+      right: -2px;
     }
     @media (pointer: coarse) {
       .handle-progress-knob::before {
-        inset: -8px -10px;
+        top: -2px;
+        bottom: -9px;
+        left: -8px;
+        right: -8px;
+      }
+      .handle-progress.flip-top .handle-progress-knob::before {
+        top: -9px;
+        bottom: -2px;
+      }
+      .handle-progress.at-start .handle-progress-knob::before {
+        left: -2px;
+      }
+      .handle-progress.at-end .handle-progress-knob::before {
+        right: -2px;
       }
     }
     .handle-progress:hover .handle-progress-knob,
     .handle-progress.dragging .handle-progress-knob {
-      transform: scale(1.3);
+      transform: scale(1.25);
       background: #2563eb;
       box-shadow: 0 2px 6px rgba(0, 0, 0, 0.8);
     }
@@ -1111,6 +1177,84 @@ export class GanttBarElement extends LitElement {
 
   private onTaskGroupPointerDown = (e: PointerEvent) => {
     this.syncTouchActive(e)
+    this.updateProgressHandlePlacement()
+  }
+
+  /**
+   * ビューポート・スクロールコンテナ下端・集計フッター等との空きスペースを計算し、
+   * 下側に余裕がない場合は進捗ノブを上辺側へ反転（flip-top）させる。
+   */
+  public updateProgressHandlePlacement(): void {
+    if (this._isDraggingProgress) return
+    const taskGroup = this.shadowRoot?.querySelector('.task-group') as HTMLElement | null
+    if (!taskGroup) return
+
+    const barRect = taskGroup.getBoundingClientRect()
+    if (barRect.width === 0 && barRect.height === 0) {
+      if (this._progressHandlePlacement !== 'auto') {
+        this._progressHandlePlacement = 'auto'
+      }
+      return
+    }
+
+    let bottomLimit =
+      typeof window !== 'undefined' && window.innerHeight > 0
+        ? window.innerHeight
+        : Number.POSITIVE_INFINITY
+    let topLimit = 0
+
+    const chartEl = this.getGanttChartElement() as any
+    if (chartEl) {
+      const chartRect = chartEl.getBoundingClientRect?.() as DOMRect | undefined
+      if (chartRect && (chartRect.width > 0 || chartRect.height > 0)) {
+        bottomLimit = Math.min(bottomLimit, chartRect.bottom)
+        topLimit = Math.max(topLimit, chartRect.top)
+      }
+
+      const scrollContainer = chartEl.shadowRoot?.querySelector?.('.scroll-container') as HTMLElement | null
+      if (scrollContainer) {
+        const scRect = scrollContainer.getBoundingClientRect()
+        if (scRect.width > 0 || scRect.height > 0) {
+          const visibleBottom =
+            scrollContainer.clientHeight > 0
+              ? scRect.top + scrollContainer.clientHeight
+              : scRect.bottom
+          bottomLimit = Math.min(bottomLimit, visibleBottom)
+          const calHeight = typeof chartEl.calendarHeight === 'number' ? chartEl.calendarHeight : 0
+          topLimit = Math.max(topLimit, scRect.top + calHeight)
+        }
+      }
+
+      const footerEl = chartEl.shadowRoot?.querySelector?.('.grid-footer-row') as HTMLElement | null
+      if (footerEl) {
+        const footerRect = footerEl.getBoundingClientRect()
+        if (footerRect.height > 0) {
+          bottomLimit = Math.min(bottomLimit, footerRect.top)
+        }
+      }
+    }
+
+    const hasTopBaseline =
+      this.option?.baseline?.enabled === true &&
+      this.option?.baseline?.position === 'top' &&
+      !!this.task?.baseline?.start &&
+      !!this.task?.baseline?.end
+    const clearance = GanttBarElement.PROGRESS_HANDLE_CLEARANCE
+    const bottomClearance = hasTopBaseline ? 7 : clearance
+
+    const spaceBelow = bottomLimit - barRect.bottom
+    const spaceAbove = barRect.top - topLimit
+
+    let nextPlacement: 'auto' | 'top' | 'bottom' = 'auto'
+    if (spaceBelow < bottomClearance && spaceAbove >= 7 && spaceAbove > spaceBelow) {
+      nextPlacement = 'top'
+    } else if (spaceAbove < clearance && spaceBelow >= 7 && spaceBelow > spaceAbove) {
+      nextPlacement = 'bottom'
+    }
+
+    if (this._progressHandlePlacement !== nextPlacement) {
+      this._progressHandlePlacement = nextPlacement
+    }
   }
 
   private onMoveStart(e: PointerEvent) {
@@ -1703,6 +1847,7 @@ export class GanttBarElement extends LitElement {
     if (target.classList.contains('dragging')) {
       return
     }
+    this.updateProgressHandlePlacement()
     if (!this.option.readOnly) {
       window.addEventListener('keydown', this.handleKeyDown)
       window.addEventListener('keyup', this.handleKeyUp)
@@ -2333,6 +2478,12 @@ export class GanttBarElement extends LitElement {
     const hasProgressValue = typeof rawProgress === 'number' && !Number.isNaN(rawProgress)
     const hasProgress = isProgressFeatureEnabled && (hasProgressValue || isProgressEditable)
     const progressVal = hasProgress ? clampProgress(rawProgress ?? 0) : null
+    const preferTopForBottomBaseline = hasValidBaseline && baselinePos === 'bottom'
+    const flipProgressTop =
+      this._progressHandlePlacement === 'top' ||
+      (this._progressHandlePlacement === 'auto' && preferTopForBottomBaseline)
+    const isProgressAtStart = progressVal !== null && progressVal <= 1
+    const isProgressAtEnd = progressVal !== null && progressVal >= 99
     const indicatorPosition = this.option.progress?.indicatorPosition ?? 'full'
     const showProgressLabel =
       (!isSummary || (this.option.progress?.showSummaryLabel ?? true)) &&
@@ -2473,21 +2624,21 @@ export class GanttBarElement extends LitElement {
         ${showProgressLabel && progressLabelText
           ? html`<div class="progress-label pos-${labelPosition}" style="${isFiltered ? 'opacity: 0.2;' : ''}">${progressLabelText}</div>`
           : ''}
+        ${canResize
+          ? html`
+              <div class="handle-left" @pointerdown="${(e: PointerEvent) => this.onResizeStart(e, 'left')}"></div>
+              <div class="handle-right" @pointerdown="${(e: PointerEvent) => this.onResizeStart(e, 'right')}"></div>
+            `
+          : ''}
         ${isProgressEditable && progressVal !== null
           ? html`<div
-              class="handle-progress ${this._isDraggingProgress ? 'dragging' : ''}"
+              class="handle-progress ${this._isDraggingProgress ? 'dragging' : ''} ${flipProgressTop ? 'flip-top' : ''} ${isProgressAtStart ? 'at-start' : ''} ${isProgressAtEnd ? 'at-end' : ''}"
               style="left: ${progressVal}%;"
               @pointerdown="${this.onProgressDragStart}"
             >
               <div class="handle-progress-line"></div>
               <div class="handle-progress-knob"></div>
             </div>`
-          : ''}
-        ${canResize
-          ? html`
-              <div class="handle-left" @pointerdown="${(e: PointerEvent) => this.onResizeStart(e, 'left')}"></div>
-              <div class="handle-right" @pointerdown="${(e: PointerEvent) => this.onResizeStart(e, 'right')}"></div>
-            `
           : ''}
         ${!isReadOnly && !isSummary && this.option.dependency?.showConnectors !== false && this.option.dependency?.creatable !== false
           ? html`
