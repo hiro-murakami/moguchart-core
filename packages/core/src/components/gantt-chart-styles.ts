@@ -13,6 +13,11 @@ export const ganttChartStyles = css`
     height: 100%;
     box-sizing: border-box;
     position: relative;
+    background: var(--moguchart-bg, #ffffff);
+    border: 1px solid var(--moguchart-border, #e2e8f0);
+    border-radius: 8px;
+    overflow: hidden;
+    color: var(--moguchart-text, #1e293b);
   }
   :host(:focus-visible) {
     outline: 2px solid #3b82f6;
@@ -456,7 +461,146 @@ export const ganttChartStyles = css`
     height: 100%;
     border-radius: 4px 0 0 4px;
   }
+  .tooltip {
+    background-color: var(--moguchart-tooltip-bg, #1e293b);
+    color: var(--moguchart-tooltip-text, #ffffff);
+  }
+  .tooltip::after {
+    border-color: var(--moguchart-tooltip-bg, #1e293b) transparent transparent transparent;
+  }
+  .tooltip.below::after {
+    border-color: transparent transparent var(--moguchart-tooltip-bg, #1e293b) transparent;
+  }
+  .drag-info-overlay {
+    background: var(--moguchart-drag-overlay-bg, rgba(15, 23, 42, 0.9));
+    color: var(--moguchart-drag-overlay-text, #ffffff);
+  }
+  .drag-info-sub {
+    color: var(--moguchart-drag-overlay-sub, #cbd5e1);
+  }
+  .dependency-line {
+    stroke: var(--moguchart-dependency-line, #64748b);
+  }
+  .connector-preview-line {
+    stroke: var(--moguchart-dependency-line, #64748b);
+    stroke-width: 2;
+    stroke-dasharray: 6 3;
+    fill: none;
+    opacity: 0.7;
+  }
+  .dependency-line.critical-path {
+    stroke: var(--critical-path-color, var(--moguchart-dependency-line, #64748b));
+  }
+  .header-resizer {
+    width: 4px;
+    cursor: col-resize;
+    z-index: 510;
+    background-color: transparent;
+    transition: background-color 0.2s;
+    touch-action: none;
+    position: relative;
+  }
+  .header-resizer::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -6px;
+    right: -6px;
+  }
+  .header-resizer:hover,
+  .header-resizer.resizing {
+    background-color: var(--moguchart-border, #e2e8f0);
+  }
+  .dependency-edit-popover {
+    background-color: var(--moguchart-popover-bg, #ffffff);
+    color: var(--moguchart-text, #1e293b);
+    border: 1px solid var(--moguchart-border, #e2e8f0);
+  }
+  .dependency-popover-header {
+    border-bottom: 1px solid var(--moguchart-border, #e2e8f0);
+  }
+  .dependency-popover-close {
+    color: var(--moguchart-text, #1e293b);
+  }
+  .dependency-type-segment {
+    background-color: var(--moguchart-popover-segment-bg, #f1f5f9);
+  }
+  .dependency-type-btn {
+    color: var(--moguchart-text, #1e293b);
+  }
+  .dependency-lag-step-btn,
+  .dependency-popover-btn-cancel {
+    background-color: var(--moguchart-popover-btn-bg, #f1f5f9);
+    color: var(--moguchart-text, #1e293b);
+    border-color: var(--moguchart-border, #e2e8f0);
+  }
+  .dependency-lag-input {
+    background-color: var(--moguchart-popover-input-bg, #ffffff);
+    color: var(--moguchart-text, #1e293b);
+    border: 1px solid var(--moguchart-border, #e2e8f0);
+    color-scheme: var(--moguchart-color-scheme, light);
+  }
+  .dependency-popover-actions {
+    border-top: 1px solid var(--moguchart-border, #e2e8f0);
+  }
+  .dependency-popover-btn-delete {
+    color: var(--moguchart-popover-delete-color, #dc2626);
+  }
 `
+
+interface CachedThemeVarEntry {
+  theme: 'light' | 'dark'
+  customTheme: Partial<ThemeColorPalette> | undefined
+  summaryBarColor: string
+  summaryProgressColor: string
+  fontScale: number | undefined
+  cssText: string
+}
+
+const themeVarStyleCache: CachedThemeVarEntry[] = []
+
+/**
+ * テーマおよびカスタム色に応じた `:host` の CSS Custom Properties 定義文字列を返す（メモ化）。
+ * 静的ルールは `ganttChartStyles` 側に集約しているため、テーマ不変時は同一文字列参照を返す。
+ */
+export function buildThemeVariableStyle(
+  theme: 'light' | 'dark',
+  customTheme?: Partial<ThemeColorPalette>,
+  summaryBarColor = '',
+  summaryProgressColor = '',
+  fontScale?: number,
+): string {
+  for (let i = 0; i < themeVarStyleCache.length; i++) {
+    const entry = themeVarStyleCache[i]
+    if (
+      entry.theme === theme &&
+      entry.customTheme === customTheme &&
+      entry.summaryBarColor === summaryBarColor &&
+      entry.summaryProgressColor === summaryProgressColor &&
+      entry.fontScale === fontScale
+    ) {
+      return entry.cssText
+    }
+  }
+
+  const colors = getThemeColors(theme, customTheme)
+  const isDark = theme === 'dark'
+  const cssText = `:host{--moguchart-bg:${colors.bg};--moguchart-border:${colors.border};--moguchart-text:${colors.text};--moguchart-tooltip-bg:${colors.tooltipBg};--moguchart-tooltip-text:${colors.tooltipText};--moguchart-drag-overlay-bg:${colors.dragOverlayBg};--moguchart-drag-overlay-text:${colors.dragOverlayText};--moguchart-drag-overlay-sub:${colors.dragOverlaySubText};--moguchart-dependency-line:${colors.dependencyLine};--critical-path-color:${colors.criticalPath ?? 'rgba(220, 38, 38, 0.85)'};--moguchart-popover-bg:${isDark ? '#1e293b' : '#ffffff'};--moguchart-popover-segment-bg:${isDark ? 'rgba(15, 23, 42, 0.65)' : '#f1f5f9'};--moguchart-popover-btn-bg:${isDark ? '#334155' : '#f1f5f9'};--moguchart-popover-input-bg:${isDark ? '#0f172a' : '#ffffff'};--moguchart-color-scheme:${isDark ? 'dark' : 'light'};--moguchart-popover-delete-color:${isDark ? '#f87171' : '#dc2626'};--minimap-bg:${colors.minimapBg ?? (isDark ? 'rgba(15, 23, 42, 0.92)' : 'rgba(255, 255, 255, 0.92)')};--minimap-border:${colors.minimapBorder ?? colors.border};--minimap-text:${colors.text};--minimap-viewport:${colors.minimapViewport ?? 'rgba(59, 130, 246, 0.2)'};--minimap-viewport-border:${colors.minimapViewportBorder ?? '#3b82f6'};--moguchart-progress-color:${colors.taskProgress ?? (isDark ? 'rgba(255, 255, 255, 0.25)' : 'rgba(0, 0, 0, 0.18)')};--moguchart-progress-handle:${colors.taskProgressHandle ?? (isDark ? '#60a5fa' : '#2563eb')};--marquee-border:${colors.selectionMarqueeBorder ?? (isDark ? 'rgba(96, 165, 250, 0.85)' : 'rgba(59, 130, 246, 0.85)')};--marquee-bg:${colors.selectionMarqueeBg ?? (isDark ? 'rgba(96, 165, 250, 0.18)' : 'rgba(59, 130, 246, 0.12)')};${summaryBarColor ? `--moguchart-summary-bar-color:${summaryBarColor};` : ''}${summaryProgressColor ? `--moguchart-summary-progress-color:${summaryProgressColor};` : ''}${fontScale !== undefined ? `--moguchart-font-scale:${fontScale};` : ''}}`
+
+  themeVarStyleCache.unshift({
+    theme,
+    customTheme,
+    summaryBarColor,
+    summaryProgressColor,
+    fontScale,
+    cssText,
+  })
+  if (themeVarStyleCache.length > 8) {
+    themeVarStyleCache.pop()
+  }
+  return cssText
+}
 
 /**
  * テーマに応じた動的インラインスタイル文字列を生成する。

@@ -986,6 +986,7 @@ export class GanttBarElement extends LitElement {
     const originalEnd = new Date(this.task.end)
     let currentStart = new Date(originalStart)
     let currentEnd = new Date(originalEnd)
+    let hasAppliedResize = false
 
     const applyResizeAt = (clientX: number, clientY: number) => {
       const scrollDeltaX = (scrollContainer?.scrollLeft ?? 0) - initialScrollLeft
@@ -1042,6 +1043,14 @@ export class GanttBarElement extends LitElement {
         }
       }
 
+      if (
+        hasAppliedResize &&
+        newStart.getTime() === currentStart.getTime() &&
+        newEnd.getTime() === currentEnd.getTime()
+      ) {
+        return
+      }
+      hasAppliedResize = true
       currentStart = newStart
       currentEnd = newEnd
 
@@ -1186,6 +1195,7 @@ export class GanttBarElement extends LitElement {
    */
   public updateProgressHandlePlacement(): void {
     if (this._isDraggingProgress) return
+    if (!this.shadowRoot?.querySelector('.handle-progress')) return
     const taskGroup = this.shadowRoot?.querySelector('.task-group') as HTMLElement | null
     if (!taskGroup) return
 
@@ -1294,9 +1304,30 @@ export class GanttBarElement extends LitElement {
     let dragStarted = false
     let lastModifierCopy = false
 
+    // ドラッグ開始時にチャート外枠と行リスト上下端をキャッシュして毎フレームのLayout Thrashingを防ぐ
+    const initialChartRect = chartEl?.getBoundingClientRect() ?? null
+    const hasValidChartRect = Boolean(
+      initialChartRect && (initialChartRect.width > 0 || initialChartRect.height > 0),
+    )
+    let cachedRowsTop: number | null = null
+    let cachedRowsBottom: number | null = null
+    let cachedRowsScrollTop = initialScrollTop
+    if (chartEl && this.option.enableCrossRowMove !== false) {
+      const rows = chartEl.shadowRoot?.querySelectorAll('gantt-row')
+      if (rows && rows.length > 0) {
+        const firstRowRect = rows[0].getBoundingClientRect()
+        const lastRowRect = rows[rows.length - 1].getBoundingClientRect()
+        if (lastRowRect.bottom > firstRowRect.top) {
+          cachedRowsTop = firstRowRect.top
+          cachedRowsBottom = lastRowRect.bottom
+          cachedRowsScrollTop = scrollContainer?.scrollTop ?? initialScrollTop
+        }
+      }
+    }
+
     const checkIsOutside = (clientX: number, clientY: number) => {
       if (!chartEl) return false
-      const rect = chartEl.getBoundingClientRect()
+      const rect = hasValidChartRect ? initialChartRect! : chartEl.getBoundingClientRect()
       if (
         clientX < rect.left ||
         clientX > rect.right ||
@@ -1308,13 +1339,22 @@ export class GanttBarElement extends LitElement {
 
       // 行を跨ぐ移動が有効な場合、行が存在しないエリア（ヘッダー上や行リスト外）も外側扱いにする
       if (this.option.enableCrossRowMove !== false) {
-        const rows = chartEl.shadowRoot?.querySelectorAll('gantt-row')
-        if (rows && rows.length > 0) {
-          const firstRowRect = rows[0].getBoundingClientRect()
-          const lastRowRect = rows[rows.length - 1].getBoundingClientRect()
-          if (lastRowRect.bottom > firstRowRect.top) {
-            if (clientY < firstRowRect.top || clientY > lastRowRect.bottom) {
-              return true
+        if (cachedRowsTop !== null && cachedRowsBottom !== null) {
+          const scrollShiftY = (scrollContainer?.scrollTop ?? cachedRowsScrollTop) - cachedRowsScrollTop
+          const rowsTop = cachedRowsTop - scrollShiftY
+          const rowsBottom = cachedRowsBottom - scrollShiftY
+          if (clientY < rowsTop || clientY > rowsBottom) {
+            return true
+          }
+        } else {
+          const rows = chartEl.shadowRoot?.querySelectorAll('gantt-row')
+          if (rows && rows.length > 0) {
+            const firstRowRect = rows[0].getBoundingClientRect()
+            const lastRowRect = rows[rows.length - 1].getBoundingClientRect()
+            if (lastRowRect.bottom > firstRowRect.top) {
+              if (clientY < firstRowRect.top || clientY > lastRowRect.bottom) {
+                return true
+              }
             }
           }
         }
@@ -1747,20 +1787,7 @@ export class GanttBarElement extends LitElement {
 
     const barEl = this.shadowRoot?.querySelector('.bar') as HTMLElement
     if (barEl) {
-      if (this.option.customRendering?.barContent) {
-        // barContentオプションがある場合は、それを使ってレンダリング
-        // render-bar-content イベントは発火するが、コンテンツはクリアしない
-        this.dispatchEvent(
-          new CustomEvent('render-bar-content', {
-            detail: {
-              container: barEl,
-              task: this.task,
-            },
-            bubbles: true,
-            composed: true,
-          }),
-        )
-      } else {
+      if (changedProperties.has('task') || changedProperties.has('option')) {
         this.dispatchEvent(
           new CustomEvent('render-bar-content', {
             detail: {
@@ -2126,6 +2153,7 @@ export class GanttBarElement extends LitElement {
         }
         newPercent = clampProgress(newPercent)
 
+        if (this._dragProgress === newPercent) return
         this._dragProgress = newPercent
         this.requestUpdate()
       },
@@ -2184,6 +2212,7 @@ export class GanttBarElement extends LitElement {
     const startX = e.clientX
     let currentDeadline = new Date(originalDeadline)
     let hasMoved = false
+    let hasAppliedDeadline = false
 
     const applyDeadlineAt = (clientX: number) => {
       const scrollDeltaX = (scrollContainer?.scrollLeft ?? 0) - initialScrollLeft
@@ -2229,6 +2258,10 @@ export class GanttBarElement extends LitElement {
         newDeadline = rawNewDeadline
       }
 
+      if (hasAppliedDeadline && newDeadline.getTime() === currentDeadline.getTime()) {
+        return
+      }
+      hasAppliedDeadline = true
       currentDeadline = newDeadline
       this._dragDeadline = newDeadline
       this.requestUpdate()

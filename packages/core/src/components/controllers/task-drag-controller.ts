@@ -459,8 +459,13 @@ export class TaskDragController implements ReactiveController {
     const dragStartRowTop = rowLayouts[sourceRowIndexInDisplay].top
 
     const displayRow = this.host.displayRows[sourceRowIndexInDisplay]
-    const { tasksWithLanes } = calculateTaskLanes(displayRow.tasks)
-    const taskWithLane = tasksWithLanes.find((t) => t.id === id)
+    const precomputedTasks = (rowLayouts[sourceRowIndexInDisplay] as any)?.laneResult?.tasksWithLanes
+    const tasksWithLanes =
+      precomputedTasks &&
+      (rowLayouts[sourceRowIndexInDisplay] as any)?.laneResult?.tasksRef === displayRow.tasks
+        ? precomputedTasks
+        : calculateTaskLanes(displayRow.tasks).tasksWithLanes
+    const taskWithLane = tasksWithLanes.find((t: any) => t.id === id)
     const lane = taskWithLane ? taskWithLane.lane : 0
     const barHeight = this.host.effectiveBarHeight
     const barMargin = this.host.option.bar?.margin ?? DEFAULT_BAR_MARGIN
@@ -471,16 +476,22 @@ export class TaskDragController implements ReactiveController {
     const allowCrossRowMove = this.host.option.enableCrossRowMove !== false
     let targetRowIndex = -1
     if (allowCrossRowMove) {
-      for (let i = 0; i < rowLayouts.length; i++) {
-        const rowLayout = rowLayouts[i]
-        if (currentY >= rowLayout.top && currentY < rowLayout.top + rowLayout.height) {
-          targetRowIndex = i
+      let lo = 0
+      let hi = rowLayouts.length - 1
+      while (lo <= hi) {
+        const mid = (lo + hi) >>> 1
+        const rowLayout = rowLayouts[mid]
+        if (currentY < rowLayout.top) {
+          hi = mid - 1
+        } else if (currentY >= rowLayout.top + rowLayout.height) {
+          lo = mid + 1
+        } else {
+          targetRowIndex = mid
           break
         }
       }
     } else {
-      const sourceRow = this.host.rows[sourceRowIndex]
-      targetRowIndex = this.host.displayRows.findIndex((r) => r.id === sourceRow.id)
+      targetRowIndex = sourceRowIndexInDisplay
     }
 
     const targetRowId = targetRowIndex !== -1 ? this.host.displayRows[targetRowIndex].id : undefined
@@ -510,15 +521,19 @@ export class TaskDragController implements ReactiveController {
 
       if (e.detail.isOutside || (allowCrossRowMove && targetRowIndex === -1)) {
         // ガントチャート外または行外にあるときは、ドラッグ状態の表示を初期状態（移動なし）に戻す
+        const stateChanged =
+          this.multiDragDx !== 0 || this.multiDragDy !== 0 || this.dragTargetRowIndex !== null
         this.multiDragDx = 0
         this.multiDragDy = 0
         this.dragTargetRowIndex = null
         this.constraintGuide.clear()
-        if (this.dragOverlayInfo) {
+        if (this.dragOverlayInfo?.visible) {
           this.dragOverlayInfo = { ...this.dragOverlayInfo, visible: false }
           this.hideDragOverlay()
         }
-        this.host.requestUpdate()
+        if (stateChanged) {
+          this.host.requestUpdate()
+        }
         return
       }
 
@@ -526,6 +541,8 @@ export class TaskDragController implements ReactiveController {
 
       // 未来方向へのドラッグ中にカレンダー終端へ近づいた場合の自動期間拡張
       this.host.maybeAutoExtendCalendar?.(newStart, newEnd, true)
+
+      let needsHostUpdate = false
 
       // draggingTaskの更新は、IDが変わった時やドラッグ開始時のみ行う
       // 座標が変わるたびに更新すると全行の再レンダリングが走ってしまうため
@@ -546,20 +563,27 @@ export class TaskDragController implements ReactiveController {
         } else {
           this.draggingTaskIds = []
         }
+        needsHostUpdate = true
       }
 
-      // 複数ドラッグ中のdx/dy値は毎フレーム更新（ゴースト表示位置の追従のため）
+      // 複数ドラッグ中のdx/dy値は変化時のみ更新（ゴースト表示位置の追従のため）
       if (isMulti) {
-        this.multiDragDx = dx ?? 0
-        this.multiDragSameRow = sameRow
-        if (sameRow) {
-          this.multiDragDy = dy
-        } else {
-          this.multiDragDy = 0
+        const nextDx = dx ?? 0
+        const nextDy = sameRow ? dy : 0
+        if (
+          this.multiDragDx !== nextDx ||
+          this.multiDragDy !== nextDy ||
+          this.multiDragSameRow !== sameRow
+        ) {
+          this.multiDragDx = nextDx
+          this.multiDragSameRow = sameRow
+          this.multiDragDy = nextDy
+          needsHostUpdate = true
         }
       } else if (this.multiDragDx !== 0 || this.multiDragDy !== 0) {
         this.multiDragDx = 0
         this.multiDragDy = 0
+        needsHostUpdate = true
       }
 
       // 複数選択移動時：異なる行のバーが含まれる場合はtargetRowIndexを更新しない
@@ -568,6 +592,7 @@ export class TaskDragController implements ReactiveController {
         const newDragTargetRowIndex = targetRowIndex >= 0 ? targetRowIndex : null
         if (this.dragTargetRowIndex !== newDragTargetRowIndex) {
           this.dragTargetRowIndex = newDragTargetRowIndex
+          needsHostUpdate = true
         }
       }
 
@@ -608,7 +633,9 @@ export class TaskDragController implements ReactiveController {
         }
       }
       this.updateDragOverlay()
-      this.host.requestUpdate()
+      if (needsHostUpdate) {
+        this.host.requestUpdate()
+      }
       return
     }
 

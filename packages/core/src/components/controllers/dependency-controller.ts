@@ -65,6 +65,7 @@ export interface DependencyControllerHost extends ReactiveControllerHost, HTMLEl
   selectedRows: Set<string>
   selectedTasks: Set<string>
   calculateLayout(): { layouts: any; taskCoords: Map<string, any>; totalHeight: number }
+  getScrollContainer?(): HTMLElement | null
   applyRowsChangeWithCommand(
     previousRows: GanttRow[],
     newRows: GanttRow[],
@@ -616,7 +617,9 @@ export class DependencyController implements ReactiveController {
 
     const { clientX, clientY } = e.detail
 
-    const container = this.host.shadowRoot?.querySelector('.scroll-container') as HTMLElement | null
+    const container =
+      this.host.getScrollContainer?.() ??
+      (this.host.shadowRoot?.querySelector('.scroll-container') as HTMLElement | null)
     if (!container) return
 
     const rect = container.getBoundingClientRect()
@@ -626,26 +629,31 @@ export class DependencyController implements ReactiveController {
     const { taskCoords } = this.host.calculateLayout()
     let closestTaskId: string | null = null
     let closestEndpoint: DependencyEndpoint | null = null
-    let minDist = e.detail?.pointerType === 'touch' ? 42 : 30 // スナップ閾値（px）
+    const snapRadius = e.detail?.pointerType === 'touch' ? 42 : 30 // スナップ閾値（px）
+    let minDistSq = snapRadius * snapRadius
+    const sourceTaskId = this.connectorDrag.sourceTaskId
 
     for (const [taskId, coord] of taskCoords) {
-      if (taskId === this.connectorDrag.sourceTaskId) continue
+      if (taskId === sourceTaskId) continue
       if (coord.isSummary) continue
 
       const centerY = coord.y + coord.height / 2
-      const leftX = coord.x
-      const rightX = coord.x + coord.width
+      const dy = contentY - centerY
+      const dySq = dy * dy
+      if (dySq >= minDistSq) continue
 
-      const distLeft = Math.sqrt((contentX - leftX) ** 2 + (contentY - centerY) ** 2)
-      const distRight = Math.sqrt((contentX - rightX) ** 2 + (contentY - centerY) ** 2)
-
-      if (distLeft < minDist) {
-        minDist = distLeft
+      const dxLeft = contentX - coord.x
+      const distLeftSq = dxLeft * dxLeft + dySq
+      if (distLeftSq < minDistSq) {
+        minDistSq = distLeftSq
         closestTaskId = taskId
         closestEndpoint = 'start'
       }
-      if (distRight < minDist) {
-        minDist = distRight
+
+      const dxRight = contentX - (coord.x + coord.width)
+      const distRightSq = dxRight * dxRight + dySq
+      if (distRightSq < minDistSq) {
+        minDistSq = distRightSq
         closestTaskId = taskId
         closestEndpoint = 'end'
       }
@@ -669,7 +677,31 @@ export class DependencyController implements ReactiveController {
       targetEndpoint: closestEndpoint,
     }
 
-    this.host.requestUpdate()
+    // プレビュー線 DOM が既に存在する場合は本体フル再描画をスキップし path の d 属性を直接更新
+    const previewPath = this.host.shadowRoot?.querySelector(
+      '.connector-preview-line',
+    ) as SVGPathElement | null
+    if (previewPath) {
+      let endContentX = contentX
+      let endContentY = contentY
+      if (closestTaskId && closestEndpoint) {
+        const targetCoord = taskCoords.get(closestTaskId)
+        if (targetCoord) {
+          endContentX =
+            closestEndpoint === 'start' ? targetCoord.x : targetCoord.x + targetCoord.width
+          endContentY = targetCoord.y + targetCoord.height / 2
+        }
+      }
+      const srcStartX = this.connectorDrag.startX
+      const srcStartY = this.connectorDrag.startY
+      const midPX = (srcStartX + endContentX) / 2
+      previewPath.setAttribute(
+        'd',
+        `M ${srcStartX} ${srcStartY} C ${midPX} ${srcStartY} ${midPX} ${endContentY} ${endContentX} ${endContentY}`,
+      )
+    } else {
+      this.host.requestUpdate()
+    }
   }
 
   /**

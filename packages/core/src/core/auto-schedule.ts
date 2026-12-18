@@ -298,16 +298,26 @@ export function createNonWorkingDayChecker(
 ): ((dayStartMs: number) => boolean) | null {
   if (!calendarMode || calendarMode === 'calendar') return null
   const restDaysSet = new Set<number>(Array.isArray(nonWorkingDays) ? nonWorkingDays : [0, 6])
+  const cache = new Map<number, boolean>()
 
   return (dayStartMs: number): boolean => {
+    const cachedDirect = cache.get(dayStartMs)
+    if (cachedDirect !== undefined) return cachedDirect
     const normalizedDayMs = getStartOfDayMs(dayStartMs)
+    const cachedNorm = cache.get(normalizedDayMs)
+    if (cachedNorm !== undefined) {
+      if (dayStartMs !== normalizedDayMs) cache.set(dayStartMs, cachedNorm)
+      return cachedNorm
+    }
     const d = new Date(normalizedDayMs)
     const dow = d.getDay()
-    if (restDaysSet.has(dow)) return true
-    if (calendarMode === 'weekends-holidays' && isHoliday) {
-      return resolveHolidayMeta(isHoliday(d)) !== null
+    let result = restDaysSet.has(dow)
+    if (!result && calendarMode === 'weekends-holidays' && isHoliday) {
+      result = resolveHolidayMeta(isHoliday(d)) !== null
     }
-    return false
+    cache.set(normalizedDayMs, result)
+    if (dayStartMs !== normalizedDayMs) cache.set(dayStartMs, result)
+    return result
   }
 }
 
@@ -605,7 +615,7 @@ export function propagateAutoSchedule(
       startMs: number
       endMs: number
       durationMs: number
-      workingDurationMs: number
+      workingDurationMs: number | null
       links: Required<GanttDependencyLink>[]
       constraintType?: TaskConstraintType
       constraintDateMs: number | null
@@ -621,9 +631,6 @@ export function propagateAutoSchedule(
       if (Number.isNaN(startMs) || Number.isNaN(endMs)) continue
 
       const durationMs = Math.max(0, endMs - startMs)
-      const workingDurationMs = isNonWorkingDay
-        ? computeWorkingDurationMs(startMs, endMs, isNonWorkingDay)
-        : durationMs
       const links = (task.dependencies ?? []).map(normalizeDependencyLink)
       const rawConstraintMs =
         task.constraintDate instanceof Date
@@ -642,7 +649,7 @@ export function propagateAutoSchedule(
         startMs,
         endMs,
         durationMs,
-        workingDurationMs,
+        workingDurationMs: isNonWorkingDay ? null : durationMs,
         links,
         constraintType,
         constraintDateMs: constraintType ? constraintDateMs : null,
@@ -682,8 +689,9 @@ export function propagateAutoSchedule(
         bfsQueue.push(id)
       }
     }
-    while (bfsQueue.length > 0) {
-      const currentId = bfsQueue.shift()!
+    let bfsHead = 0
+    while (bfsHead < bfsQueue.length) {
+      const currentId = bfsQueue[bfsHead++]
       for (const succId of successors.get(currentId) ?? []) {
         if (changedSet.has(succId) && !downstreamSet.has(succId)) continue
         if (!downstreamSet.has(succId)) {
@@ -701,8 +709,9 @@ export function propagateAutoSchedule(
         bfsQueue.push(taskId)
       }
     }
-    while (bfsQueue.length > 0) {
-      const currentId = bfsQueue.shift()!
+    let bfsHead = 0
+    while (bfsHead < bfsQueue.length) {
+      const currentId = bfsQueue[bfsHead++]
       for (const succId of successors.get(currentId) ?? []) {
         if (!downstreamSet.has(succId)) {
           downstreamSet.add(succId)
@@ -739,8 +748,9 @@ export function propagateAutoSchedule(
   }
 
   const topoOrder: string[] = []
-  while (queue.length > 0) {
-    const currentId = queue.shift()!
+  let queueHead = 0
+  while (queueHead < queue.length) {
+    const currentId = queue[queueHead++]
     topoOrder.push(currentId)
     for (const succId of successors.get(currentId) ?? []) {
       if (!downstreamSet.has(succId)) continue
@@ -769,7 +779,11 @@ export function propagateAutoSchedule(
       continue
     }
 
-    const effectiveDurationMs = isNonWorkingDay ? entry.workingDurationMs : entry.durationMs
+    // 実際に更新対象となった下流タスクの稼働期間のみを遅延計算
+    if (isNonWorkingDay && entry.workingDurationMs === null) {
+      entry.workingDurationMs = computeWorkingDurationMs(entry.startMs, entry.endMs, isNonWorkingDay)
+    }
+    const effectiveDurationMs = isNonWorkingDay ? (entry.workingDurationMs ?? entry.durationMs) : entry.durationMs
 
     let maxRequiredStartMs = -Infinity
     for (const link of entry.links) {

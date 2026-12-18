@@ -36,6 +36,14 @@ export class RowReorderController implements ReactiveController {
   public dragOverRowId: string | null = null
   public dragOverPosition: 'top' | 'bottom' | null = null
   public _draggingRowId: string | null = null
+  private _lastDropCheckCache: {
+    rowsRef: GanttRow[]
+    draggingId: string
+    selectedSize: number
+    targetRowId: string
+    position: 'top' | 'bottom'
+    canDrop: boolean
+  } | null = null
 
   constructor(host: RowReorderControllerHost) {
     this.host = host
@@ -57,20 +65,44 @@ export class RowReorderController implements ReactiveController {
       return
     }
 
-    // ブロック連動: 親行が移動対象の場合、その配下の子孫行も一緒に移動対象に含める
+    // ブロック連動: 親行が移動対象の場合、その配下の子孫行も一緒に移動対象に含める（childrenMap 1回構築で O(N)）
+    const childrenMap = new Map<string, string[]>()
+    for (let i = 0; i < previousRows.length; i++) {
+      const r = previousRows[i]
+      if (r.parentId) {
+        let list = childrenMap.get(r.parentId)
+        if (!list) {
+          list = []
+          childrenMap.set(r.parentId, list)
+        }
+        list.push(r.id)
+      }
+    }
     const allMovingIdsSet = new Set<string>()
-    for (const id of initialIds) {
-      allMovingIdsSet.add(id)
-      const descendantIds = computeChildRowIds(this.host.rows, id, true)
-      for (const descId of descendantIds) {
-        allMovingIdsSet.add(descId)
+    const descQueue: string[] = []
+    for (let i = 0; i < initialIds.length; i++) {
+      const id = initialIds[i]
+      if (!allMovingIdsSet.has(id)) {
+        allMovingIdsSet.add(id)
+        descQueue.push(id)
+      }
+    }
+    let descHead = 0
+    while (descHead < descQueue.length) {
+      const curId = descQueue[descHead++]
+      const children = childrenMap.get(curId)
+      if (children) {
+        for (let i = 0; i < children.length; i++) {
+          const cid = children[i]
+          if (!allMovingIdsSet.has(cid)) {
+            allMovingIdsSet.add(cid)
+            descQueue.push(cid)
+          }
+        }
       }
     }
 
-    // 元の配列の順序を保った移動対象IDリスト
-    const ids = this.host.rows
-      .filter((r) => allMovingIdsSet.has(r.id))
-      .map((r) => r.id)
+    if (allMovingIdsSet.has(targetId)) return
 
     const rowElements = Array.from(this.host.shadowRoot?.querySelectorAll('gantt-row') ?? []) as GanttRowElement[]
     const positions = new Map<string, number>()
@@ -80,23 +112,28 @@ export class RowReorderController implements ReactiveController {
       }
     })
 
-    const newRows = [...this.host.rows]
+    let targetRowInOrig: GanttRow | undefined
+    const ids: string[] = []
     const movingRows: GanttRow[] = []
-    const targetIndex = newRows.findIndex((r) => r.id === targetId)
-    if (targetIndex === -1) return
+    const filteredRows: GanttRow[] = []
+    let newTargetIndex = -1
 
-    ids.forEach((id) => {
-      const index = newRows.findIndex((r) => r.id === id)
-      if (index !== -1) {
-        movingRows.push(newRows[index])
+    for (let i = 0; i < previousRows.length; i++) {
+      const r = previousRows[i]
+      if (r.id === targetId) {
+        targetRowInOrig = r
       }
-    })
-
-    const filteredRows = newRows.filter((r) => !ids.includes(r.id))
-
-    if (ids.includes(targetId)) return
-
-    let newTargetIndex = filteredRows.findIndex((r) => r.id === targetId)
+      if (allMovingIdsSet.has(r.id)) {
+        ids.push(r.id)
+        movingRows.push(r)
+      } else {
+        if (r.id === targetId) {
+          newTargetIndex = filteredRows.length
+        }
+        filteredRows.push(r)
+      }
+    }
+    if (!targetRowInOrig || newTargetIndex === -1) return
 
     if (position === 'bottom') {
       const targetRow = filteredRows[newTargetIndex]
@@ -115,8 +152,8 @@ export class RowReorderController implements ReactiveController {
       newTargetIndex++
     }
 
-    const targetRowInOrig = this.host.rows.find((r) => r.id === targetId)
     const firstParentId = movingRows[0]?.parentId ?? null
+    const initialIdSet = new Set(initialIds)
 
     // 新しい親IDの決定:
     // 1) ターゲットが自身の直接の親行（targetRow.id === firstParentId）の場合:
@@ -131,7 +168,7 @@ export class RowReorderController implements ReactiveController {
 
     // 移動した直接の対象行（initialIds）の parentId を newParentId に更新
     const updatedMovingRows = movingRows.map((row) => {
-      if (initialIds.includes(row.id)) {
+      if (initialIdSet.has(row.id)) {
         if ((row.parentId ?? null) !== newParentId) {
           return { ...row, parentId: newParentId }
         }
@@ -205,6 +242,7 @@ export class RowReorderController implements ReactiveController {
     this.dragOverRowId = null
     this.dragOverPosition = null
     this._draggingRowId = null
+    this._lastDropCheckCache = null
     if (typeof window !== 'undefined') {
       delete (window as any).__moguchart_dragging_row_id
     }
@@ -244,11 +282,19 @@ export class RowReorderController implements ReactiveController {
 
     const { layouts } = this.host.calculateLayout()
 
+    // 二分探索で yInRows を含む行インデックスを検索 (O(log N))
     let foundIndex = -1
-    for (let i = 0; i < layouts.length; i++) {
-      const layout = layouts[i]
-      if (yInRows >= layout.top && yInRows < layout.top + layout.height) {
-        foundIndex = i
+    let lo = 0
+    let hi = layouts.length - 1
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1
+      const layout = layouts[mid]
+      if (yInRows < layout.top) {
+        hi = mid - 1
+      } else if (yInRows >= layout.top + layout.height) {
+        lo = mid + 1
+      } else {
+        foundIndex = mid
         break
       }
     }
@@ -307,11 +353,32 @@ export class RowReorderController implements ReactiveController {
         const position = relativeY < layout.height / 2 ? 'top' : 'bottom'
 
         // 行ドラッグ中の場合、移動可否をチェックして不可ならドロップインジケータを表示せず禁止マークにする
-        const sourceIds =
-          this.host.selectedRows.has(draggingId!) && this.host.selectedRows.size > 1
-            ? Array.from(this.host.selectedRows)
-            : [draggingId!]
-        const canDrop = canDropRow(this.host.rows, sourceIds, row.id, position)
+        const cachedDrop = this._lastDropCheckCache
+        let canDrop: boolean
+        if (
+          cachedDrop &&
+          cachedDrop.rowsRef === this.host.rows &&
+          cachedDrop.draggingId === draggingId! &&
+          cachedDrop.selectedSize === this.host.selectedRows.size &&
+          cachedDrop.targetRowId === row.id &&
+          cachedDrop.position === position
+        ) {
+          canDrop = cachedDrop.canDrop
+        } else {
+          const sourceIds =
+            this.host.selectedRows.has(draggingId!) && this.host.selectedRows.size > 1
+              ? Array.from(this.host.selectedRows)
+              : [draggingId!]
+          canDrop = canDropRow(this.host.rows, sourceIds, row.id, position)
+          this._lastDropCheckCache = {
+            rowsRef: this.host.rows,
+            draggingId: draggingId!,
+            selectedSize: this.host.selectedRows.size,
+            targetRowId: row.id,
+            position,
+            canDrop,
+          }
+        }
 
         if (!canDrop) {
           if (this.dragOverRowId !== null || this.dragOverPosition !== null) {

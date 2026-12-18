@@ -21,6 +21,8 @@ export class TooltipController implements ReactiveController {
 
   public tooltip: TooltipState | null = null
   private hoverTimer: number | undefined
+  private _lastRenderedTooltipRef: TooltipState | null = null
+  private _lastRenderedOptionRef: GanttChartOption | null = null
 
   constructor(host: TooltipControllerHost) {
     this.host = host
@@ -97,10 +99,21 @@ export class TooltipController implements ReactiveController {
    * updated() ライフサイクルで呼び出されるツールチップDOM描画と位置調整
    */
   public updateTooltipDOM(): void {
-    if (!this.tooltip) return
+    if (!this.tooltip || !this.tooltip.visible) {
+      this._lastRenderedTooltipRef = null
+      return
+    }
+    if (
+      this._lastRenderedTooltipRef === this.tooltip &&
+      this._lastRenderedOptionRef === this.host.option
+    ) {
+      return
+    }
 
     const tooltipEl = this.host.shadowRoot?.querySelector('.tooltip') as HTMLElement | null
     if (!tooltipEl) return
+    this._lastRenderedTooltipRef = this.tooltip
+    this._lastRenderedOptionRef = this.host.option
 
     const content = this.host.option.customRendering?.tooltip
       ? this.host.option.customRendering.tooltip(this.tooltip.task)

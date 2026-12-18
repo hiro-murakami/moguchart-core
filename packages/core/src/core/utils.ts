@@ -20,6 +20,15 @@ export function isMilestoneTask(task?: GanttTask | null): boolean {
   return task?.type === 'milestone'
 }
 
+const DAYS_IN_MONTH_TABLE = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+
+function getDaysInMonth(year: number, month0: number): number {
+  if (month0 === 1) {
+    return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0 ? 29 : 28
+  }
+  return DAYS_IN_MONTH_TABLE[month0] ?? 30
+}
+
 /**
  * 指定された日付のチャート上のX座標（ピクセル）を計算します。
  * @param date 対象の日付
@@ -36,11 +45,11 @@ export const dateToX = (date: Date, startDate: Date, pxPerDay: number, pxPerMont
 
     const monthDiff = (targetY - startY) * 12 + (targetM - startM)
 
-    const daysInStartMonth = new Date(startY, startM + 1, 0).getDate()
+    const daysInStartMonth = getDaysInMonth(startY, startM)
     const startFraction =
       (startDate.getDate() - 1 + startDate.getHours() / 24 + startDate.getMinutes() / 1440) / daysInStartMonth
 
-    const daysInTargetMonth = new Date(targetY, targetM + 1, 0).getDate()
+    const daysInTargetMonth = getDaysInMonth(targetY, targetM)
     const targetFraction =
       (date.getDate() - 1 + date.getHours() / 24 + date.getMinutes() / 1440) / daysInTargetMonth
 
@@ -64,7 +73,7 @@ export const xToDate = (x: number, startDate: Date, pxPerDay: number, pxPerMonth
   if (pxPerMonth !== undefined) {
     const startY = startDate.getFullYear()
     const startM = startDate.getMonth()
-    const daysInStartMonth = new Date(startY, startM + 1, 0).getDate()
+    const daysInStartMonth = getDaysInMonth(startY, startM)
     const startFraction =
       (startDate.getDate() - 1 + startDate.getHours() / 24 + startDate.getMinutes() / 1440) / daysInStartMonth
 
@@ -79,7 +88,7 @@ export const xToDate = (x: number, startDate: Date, pxPerDay: number, pxPerMonth
     }
 
     const targetFraction = totalMonthFraction - Math.floor(totalMonthFraction)
-    const daysInTargetMonth = new Date(targetY, targetM + 1, 0).getDate()
+    const daysInTargetMonth = getDaysInMonth(targetY, targetM)
 
     const totalDays = targetFraction * daysInTargetMonth
     const day = 1 + Math.floor(totalDays)
@@ -105,6 +114,12 @@ export function calculateTaskLanes(tasks: GanttTask[]): {
 } {
   if (!tasks.length) {
     return { tasksWithLanes: [], laneCount: 1 }
+  }
+  if (tasks.length === 1) {
+    return {
+      tasksWithLanes: [{ ...tasks[0], lane: 0 }],
+      laneCount: 1,
+    }
   }
 
   const rowTaskMap = new Map<string, GanttTask>()

@@ -6,7 +6,7 @@ import {
   clampProgress,
   isMilestoneTask,
 } from './utils.js'
-import { computeChildRowIds, computeRowWbsCodes } from './wbs.js'
+import { computeRowWbsCodes } from './wbs.js'
 
 /**
  * フィルタ非一致行の表示モード
@@ -341,16 +341,54 @@ export function evaluateRowFilter(
     }
   }
 
-  // オプション: 親行自体が一致した場合に配下の子孫行・タスクもすべて可視対象に含める
-  if (config!.includeDescendantsOfMatchedParent === true) {
+  // オプション: 親行自体が一致した場合に配下の子孫行・タスクもすべて可視対象に含める（childrenMap 1回構築で O(N)）
+  if (config!.includeDescendantsOfMatchedParent === true && matchedRowIds.size > 0) {
+    const childrenMap = new Map<string, string[]>()
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i]
+      if (r.parentId) {
+        let list = childrenMap.get(r.parentId)
+        if (!list) {
+          list = []
+          childrenMap.set(r.parentId, list)
+        }
+        list.push(r.id)
+      }
+    }
+
+    const queue: string[] = []
+    const visitedDesc = new Set<string>()
     for (const matchedId of matchedRowIds) {
-      const descendantIds = computeChildRowIds(rows, matchedId, true)
-      for (const descId of descendantIds) {
-        const descRow = rowMap.get(descId)
-        if (descRow && (includeHidden || descRow.visible !== false)) {
-          visibleRowIds.add(descId)
-          for (const task of descRow.tasks ?? []) {
-            matchedTaskIds.add(task.id)
+      const directChildren = childrenMap.get(matchedId)
+      if (directChildren) {
+        for (let i = 0; i < directChildren.length; i++) {
+          const cid = directChildren[i]
+          if (!visitedDesc.has(cid)) {
+            visitedDesc.add(cid)
+            queue.push(cid)
+          }
+        }
+      }
+    }
+
+    let head = 0
+    while (head < queue.length) {
+      const descId = queue[head++]
+      const descRow = rowMap.get(descId)
+      if (descRow && (includeHidden || descRow.visible !== false)) {
+        visibleRowIds.add(descId)
+        const descTasks = descRow.tasks ?? []
+        for (let i = 0; i < descTasks.length; i++) {
+          matchedTaskIds.add(descTasks[i].id)
+        }
+      }
+      const nextChildren = childrenMap.get(descId)
+      if (nextChildren) {
+        for (let i = 0; i < nextChildren.length; i++) {
+          const cid = nextChildren[i]
+          if (!visitedDesc.has(cid)) {
+            visitedDesc.add(cid)
+            queue.push(cid)
           }
         }
       }
