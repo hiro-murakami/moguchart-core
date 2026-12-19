@@ -23,6 +23,7 @@ import {
 } from '../core/utils.js'
 import { jaLocale } from '../core/i18n.js'
 import {
+  calculateRowSummaryDates,
   normalizeGridColumns,
   getGridCellValue,
   formatGridCellValue,
@@ -38,6 +39,154 @@ import { customElement, property, state } from 'lit/decorators.js'
 import { repeat } from 'lit/directives/repeat.js'
 import './gantt-bar.js'
 import './gantt-row-background.js'
+import type { CachedGridColumnLayout } from './controllers/grid-controller.js'
+
+export interface PrecomputedRowLanes {
+  tasksRef: GanttTask[]
+  tasksWithLanes: (GanttTask & { lane: number })[]
+  laneCount: number
+}
+
+interface MonthGridLine {
+  left: number
+  isYearBoundary: boolean
+}
+
+interface SharedMonthGridCacheEntry {
+  startTime: number
+  endTime: number
+  pxPerDay: number
+  pxPerMonth: number | undefined
+  lines: MonthGridLine[]
+}
+
+const MAX_SHARED_MONTH_GRID_CACHE = 8
+const sharedMonthGridCache: SharedMonthGridCacheEntry[] = []
+
+function getOrBuildSharedMonthGridLines(
+  calStart: Date,
+  calEnd: Date,
+  pxPerDay: number,
+  pxPerMonth: number | undefined,
+): MonthGridLine[] {
+  const startTime = calStart.getTime()
+  const endTime = calEnd.getTime()
+
+  for (let i = 0; i < sharedMonthGridCache.length; i++) {
+    const entry = sharedMonthGridCache[i]
+    if (
+      entry.startTime === startTime &&
+      entry.endTime === endTime &&
+      entry.pxPerDay === pxPerDay &&
+      entry.pxPerMonth === pxPerMonth
+    ) {
+      if (i > 0) {
+        sharedMonthGridCache.splice(i, 1)
+        sharedMonthGridCache.unshift(entry)
+      }
+      return entry.lines
+    }
+  }
+
+  const startX = dateToX(calStart, calStart, pxPerDay, pxPerMonth)
+  const calEndNextMonth = new Date(calEnd.getFullYear(), calEnd.getMonth() + 1, 1)
+  const endX =
+    pxPerMonth !== undefined
+      ? dateToX(calEndNextMonth, calStart, pxPerDay, pxPerMonth)
+      : dateToX(calEnd, calStart, pxPerDay, pxPerMonth)
+  const monthBoundaries: MonthGridLine[] = []
+
+  const currentMonthStart = new Date(calStart)
+  currentMonthStart.setDate(1)
+  currentMonthStart.setHours(0, 0, 0, 0)
+
+  const maxMonthIterations = 12000
+  let monthIterations = 0
+  if (!Number.isNaN(currentMonthStart.getTime()) && !Number.isNaN(calEndNextMonth.getTime())) {
+    while (currentMonthStart <= calEndNextMonth && monthIterations < maxMonthIterations) {
+      monthIterations++
+      const x = dateToX(currentMonthStart, calStart, pxPerDay, pxPerMonth)
+      if (x > startX && x <= endX) {
+        monthBoundaries.push({ left: x, isYearBoundary: currentMonthStart.getMonth() === 0 })
+      }
+      currentMonthStart.setMonth(currentMonthStart.getMonth() + 1)
+    }
+  }
+
+  const newEntry: SharedMonthGridCacheEntry = {
+    startTime,
+    endTime,
+    pxPerDay,
+    pxPerMonth,
+    lines: monthBoundaries,
+  }
+  sharedMonthGridCache.unshift(newEntry)
+  if (sharedMonthGridCache.length > MAX_SHARED_MONTH_GRID_CACHE) {
+    sharedMonthGridCache.pop()
+  }
+  return monthBoundaries
+}
+
+function sliceMonthGridLines(lines: MonthGridLine[], minX: number, maxX: number): MonthGridLine[] {
+  const n = lines.length
+  if (n === 0) return lines
+  let lo = 0
+  let hi = n
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (lines[mid].left < minX) {
+      lo = mid + 1
+    } else {
+      hi = mid
+    }
+  }
+  const firstIdx = lo
+  if (firstIdx >= n || lines[firstIdx].left > maxX) return []
+  lo = firstIdx
+  hi = n - 1
+  let lastIdx = firstIdx
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1
+    if (lines[mid].left <= maxX) {
+      lastIdx = mid
+      lo = mid + 1
+    } else {
+      hi = mid - 1
+    }
+  }
+  return lines.slice(firstIdx, lastIdx + 1)
+}
+
+interface RowThemeStyleCacheEntry {
+  theme: 'light' | 'dark'
+  customTheme: unknown
+  isHidden: boolean
+  cssText: string
+}
+
+const rowThemeStyleCache: RowThemeStyleCacheEntry[] = []
+
+function getRowThemeStyleText(
+  theme: 'light' | 'dark',
+  customTheme: GanttChartOption['customTheme'],
+  isHidden: boolean,
+): string {
+  for (let i = 0; i < rowThemeStyleCache.length; i++) {
+    const entry = rowThemeStyleCache[i]
+    if (entry.theme === theme && entry.customTheme === customTheme && entry.isHidden === isHidden) {
+      return entry.cssText
+    }
+  }
+  const colors = getThemeColors(theme, customTheme)
+  const isDark = theme === 'dark'
+  const editorBg = isDark ? colors.bg : '#ffffff'
+  const cssText = `:host{color:${colors.text};background-color:${isHidden ? colors.rowHiddenBg : 'transparent'};--moguchart-row-border:${colors.border};--moguchart-row-selected:${colors.rowSelected};--moguchart-row-editor-bg:${editorBg};--moguchart-row-editor-text:${colors.text};--moguchart-row-editor-border:${colors.minimapViewportBorder};color-scheme: ${isDark ? 'dark' : 'light'};}`
+  rowThemeStyleCache.unshift({ theme, customTheme, isHidden, cssText })
+  if (rowThemeStyleCache.length > 16) {
+    rowThemeStyleCache.pop()
+  }
+  return cssText
+}
 
 @customElement('gantt-row')
 export class GanttRowElement extends LitElement {
@@ -87,8 +236,42 @@ export class GanttRowElement extends LitElement {
   @property({ type: Array })
   criticalPathTaskIds: string[] = []
 
-  @property({ type: Number }) gridScrollLeft = 0
+  private _gridScrollLeft = 0
+  @property({ type: Number })
+  get gridScrollLeft(): number {
+    return this._gridScrollLeft
+  }
+  set gridScrollLeft(val: number) {
+    const oldVal = this._gridScrollLeft
+    if (oldVal === val) return
+    this._gridScrollLeft = val
+    this.requestUpdate('gridScrollLeft', oldVal)
+  }
+
+  /**
+   * 親チャートのグリッド横スクロール時に Lit 再描画を起こさず DOM の transform とシャドウだけを同期する
+   */
+  public syncGridScrollLeft(scrollLeft: number): void {
+    this._gridScrollLeft = scrollLeft
+    const root = this.shadowRoot
+    if (!root) return
+    const track =
+      (root.querySelector('.grid-scrollable-track') as HTMLElement | null) ??
+      (root.querySelector('.grid-row-container:not(.has-pinned-columns)') as HTMLElement | null)
+    if (track) {
+      track.style.transform = `translateX(-${scrollLeft}px)`
+    }
+    const pinned = root.querySelector('.grid-pinned-left') as HTMLElement | null
+    if (pinned) {
+      pinned.classList.toggle('has-scroll-shadow', scrollLeft > 0)
+    }
+  }
   @property({ type: Array }) gridColumns?: GanttColumn[]
+  @property({ attribute: false }) gridColumnLayout?: CachedGridColumnLayout | null
+  @property({ attribute: false }) selectedTaskIdSet?: ReadonlySet<string>
+  @property({ attribute: false }) criticalPathTaskIdSet?: ReadonlySet<string>
+  @property({ attribute: false }) draggingTaskIdSet?: ReadonlySet<string>
+  @property({ attribute: false }) precomputedLaneResult?: PrecomputedRowLanes | null
   @property({ type: Object }) columnDropTarget: { columnId: string; position: 'left' | 'right' } | null = null
   @property({ type: Object }) resolvedCellRange: ResolvedGridCellRange | null = null
   @property({ type: Number }) visibleStartX = 0
@@ -97,13 +280,6 @@ export class GanttRowElement extends LitElement {
   @state() private _editingColumnId: string | null = null
   @state() private _editingValue = ''
   private _isCommittingEdit = false
-
-  // 月境界線キャッシュ（option.calendar.start/end/pxPerDay/pxPerMonth が変わらない限り再計算不要）
-  private _cachedMonthGridLines: { left: number; isYearBoundary: boolean }[] | null = null
-  private _cachedMonthGridStartTime = 0
-  private _cachedMonthGridEndTime = 0
-  private _cachedMonthGridPxPerDay = 0
-  private _cachedMonthGridPxPerMonth = 0
 
   private getDateX(date: Date): number {
     return dateToX(date, this.option.calendar.start, this.option.calendar.pxPerDay, this.option.calendar.pxPerMonth)
@@ -502,6 +678,85 @@ export class GanttRowElement extends LitElement {
     .row-header.row-filtered-out {
       opacity: 0.38;
       transition: opacity 0.15s ease;
+    }
+    .row-header {
+      border-right: 1px solid var(--moguchart-row-border, #e2e8f0);
+      border-bottom: 1px solid var(--moguchart-row-border, #e2e8f0);
+    }
+    .row-container:not(.is-grid) .row-header {
+      cursor: pointer;
+    }
+    .row-container:not(.is-grid).can-reorder .row-header {
+      cursor: grab;
+    }
+    .row-container:not(.is-grid).can-reorder .row-header:active {
+      cursor: grabbing;
+    }
+    .row-container.is-grid .row-header {
+      cursor: default;
+    }
+    .row-container .grid-cell-name,
+    .row-container .grid-tree-cell {
+      cursor: pointer;
+    }
+    .row-container.can-reorder .grid-cell-name,
+    .row-container.can-reorder .grid-tree-cell {
+      cursor: grab;
+    }
+    .row-container.can-reorder .grid-cell-name:active,
+    .row-container.can-reorder .grid-tree-cell:active {
+      cursor: grabbing;
+    }
+    .bars-container {
+      border-bottom: 1px solid var(--moguchart-row-border, #e2e8f0);
+      box-sizing: border-box;
+    }
+    .hidden-row-overlay {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 5;
+      pointer-events: none;
+      opacity: 0.5;
+    }
+    .selected-row-overlay {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+      pointer-events: none;
+      background-color: var(--moguchart-row-selected, #eff6ff);
+      opacity: 0.5;
+    }
+    .grid-cell-editor {
+      background-color: var(--moguchart-editor-bg, var(--moguchart-row-editor-bg, #ffffff));
+      color: var(--moguchart-editor-text, var(--moguchart-row-editor-text, #0f172a));
+      border-color: var(--moguchart-editor-border, var(--moguchart-row-editor-border, #3b82f6));
+    }
+    .grid-cell-editor option {
+      background-color: var(--moguchart-editor-bg, var(--moguchart-row-editor-bg, #ffffff));
+      color: var(--moguchart-editor-text, var(--moguchart-row-editor-text, #0f172a));
+    }
+    .grid-cell.drop-target-left::after,
+    .grid-cell.drop-target-right::after {
+      content: '';
+      position: absolute;
+      top: -1px;
+      bottom: -1px;
+      width: 3px;
+      background-color: #3b82f6;
+      z-index: 20;
+      pointer-events: none;
+    }
+    .grid-cell.drop-target-left::after {
+      left: 0;
+    }
+    .grid-cell.drop-target-right::after {
+      right: 0;
     }
   `
 
@@ -1183,43 +1438,56 @@ export class GanttRowElement extends LitElement {
       (this.option.grid?.enabled === true || (this.option.grid?.columns && this.option.grid?.enabled !== false)) &&
       (!!this.gridColumns || !!this.option.grid?.columns)
 
-    let displayTasks = [...this.row.tasks]
-    if (this.externalDragTask) {
-      const ghostTask: GanttTask = {
-        ...this.externalDragTask.task,
-        start: this.externalDragTask.currentStart,
-        end: this.externalDragTask.currentEnd,
-        style: `${this.externalDragTask.task.style || ''}; opacity: 0.6; pointer-events: none;`,
-      }
-      displayTasks = [...displayTasks, ghostTask]
-    }
+    let tasksWithLanes: (GanttTask & { lane: number })[]
+    let laneCount: number
 
-    let tasksWithLanes, laneCount
+    const originalTaskInRow = this.draggingTask
+      ? this.row.tasks.find((t) => t.id === this.draggingTask!.id)
+      : undefined
 
-    const originalTaskInRow = this.row.tasks.find((t) => this.draggingTask && t.id === this.draggingTask.id)
-
-    if (this.draggingTask?.mode === 'copy' && originalTaskInRow) {
-      const tasksForLaneCalc = displayTasks.filter((t) => t.id !== this.draggingTask!.id)
-      tasksForLaneCalc.push({
-        ...originalTaskInRow,
-        id: `${originalTaskInRow.id}-static`,
-        movable: 'none',
-        resizable: false,
-        style: `${originalTaskInRow.style || ''}; opacity: 0.5;`,
-      })
-
-      const result = calculateTaskLanes(tasksForLaneCalc)
-      tasksWithLanes = result.tasksWithLanes
-      laneCount = result.laneCount
-
-      const staticTask = tasksWithLanes.find((t) => t.id === `${originalTaskInRow.id}-static`)
-      if (staticTask) {
-        tasksWithLanes.push({ ...originalTaskInRow, lane: staticTask.lane })
-      }
+    if (
+      !this.externalDragTask &&
+      !(this.draggingTask?.mode === 'copy' && originalTaskInRow) &&
+      this.precomputedLaneResult &&
+      this.precomputedLaneResult.tasksRef === this.row.tasks
+    ) {
+      tasksWithLanes = this.precomputedLaneResult.tasksWithLanes
+      laneCount = this.precomputedLaneResult.laneCount
     } else {
-      const result = calculateTaskLanes(displayTasks)
-      tasksWithLanes = result.tasksWithLanes
-      laneCount = result.laneCount
+      let displayTasks = this.row.tasks
+      if (this.externalDragTask) {
+        const ghostTask: GanttTask = {
+          ...this.externalDragTask.task,
+          start: this.externalDragTask.currentStart,
+          end: this.externalDragTask.currentEnd,
+          style: `${this.externalDragTask.task.style || ''}; opacity: 0.6; pointer-events: none;`,
+        }
+        displayTasks = [...displayTasks, ghostTask]
+      }
+
+      if (this.draggingTask?.mode === 'copy' && originalTaskInRow) {
+        const tasksForLaneCalc = displayTasks.filter((t) => t.id !== this.draggingTask!.id)
+        tasksForLaneCalc.push({
+          ...originalTaskInRow,
+          id: `${originalTaskInRow.id}-static`,
+          movable: 'none',
+          resizable: false,
+          style: `${originalTaskInRow.style || ''}; opacity: 0.5;`,
+        })
+
+        const result = calculateTaskLanes(tasksForLaneCalc)
+        tasksWithLanes = result.tasksWithLanes
+        laneCount = result.laneCount
+
+        const staticTask = tasksWithLanes.find((t) => t.id === `${originalTaskInRow.id}-static`)
+        if (staticTask) {
+          tasksWithLanes.push({ ...originalTaskInRow, lane: staticTask.lane })
+        }
+      } else {
+        const result = calculateTaskLanes(displayTasks)
+        tasksWithLanes = result.tasksWithLanes
+        laneCount = result.laneCount
+      }
     }
 
     const barHeight = this.option.bar?.height ?? DEFAULT_BAR_HEIGHT
@@ -1241,55 +1509,12 @@ export class GanttRowElement extends LitElement {
     this.style.height = `${rowHeight}px`
 
     let backgroundStyle = ''
-    let monthGridLines: { left: number; isYearBoundary: boolean }[] | null = null
-
-    // Always calculate month grid lines for all views
-    const startTime = this.option.calendar.start.getTime()
-    const endTime = this.option.calendar.end.getTime()
-    const pxPerDay = this.option.calendar.pxPerDay
-    const pxPerMonth = this.option.calendar.pxPerMonth ?? 0
-
-    if (
-      !this._cachedMonthGridLines ||
-      startTime !== this._cachedMonthGridStartTime ||
-      endTime !== this._cachedMonthGridEndTime ||
-      pxPerDay !== this._cachedMonthGridPxPerDay ||
-      pxPerMonth !== this._cachedMonthGridPxPerMonth
-    ) {
-      this._cachedMonthGridStartTime = startTime
-      this._cachedMonthGridEndTime = endTime
-      this._cachedMonthGridPxPerDay = pxPerDay
-      this._cachedMonthGridPxPerMonth = pxPerMonth
-
-      const start = new Date(this.option.calendar.start)
-      const startX = this.getDateX(start)
-      // 月単位モードでは end が月の途中でも次の月初日まで含めるため、翌月1日の位置を上限にする
-      const calEnd = this.option.calendar.end
-      const calEndNextMonth = new Date(calEnd.getFullYear(), calEnd.getMonth() + 1, 1)
-      const endX =
-        this.option.calendar.pxPerMonth !== undefined ? this.getDateX(calEndNextMonth) : this.getDateX(calEnd)
-      const monthBoundaries: { left: number; isYearBoundary: boolean }[] = []
-
-      let currentMonthStart = new Date(start)
-      currentMonthStart.setDate(1)
-      currentMonthStart.setHours(0, 0, 0, 0)
-
-      const maxMonthIterations = 12000
-      let monthIterations = 0
-      if (!Number.isNaN(currentMonthStart.getTime()) && !Number.isNaN(calEndNextMonth.getTime())) {
-        while (currentMonthStart <= calEndNextMonth && monthIterations < maxMonthIterations) {
-          monthIterations++
-          const x = this.getDateX(currentMonthStart)
-          if (x > startX && x <= endX) {
-            const isYearBoundary = currentMonthStart.getMonth() === 0
-            monthBoundaries.push({ left: x, isYearBoundary })
-          }
-          currentMonthStart.setMonth(currentMonthStart.getMonth() + 1)
-        }
-      }
-      this._cachedMonthGridLines = monthBoundaries
-    }
-    monthGridLines = this._cachedMonthGridLines
+    const monthGridLines = getOrBuildSharedMonthGridLines(
+      this.option.calendar.start,
+      this.option.calendar.end,
+      this.option.calendar.pxPerDay,
+      this.option.calendar.pxPerMonth,
+    )
 
     if (this.option.calendar.showMonthsRow) {
       // no background pattern needed, just use monthGridLines
@@ -1350,85 +1575,12 @@ export class GanttRowElement extends LitElement {
     const isHeaderGradient = headerBg.includes('gradient')
     const headerStyle = isHeaderGradient ? `background: ${headerBg};` : `background-color: ${headerBg};`
 
-    return html`
-      <style>
-        :host {
-          color: ${colors.text};
-          background-color: ${isHidden ? colors.rowHiddenBg : 'transparent'};
-        }
+    const rowThemeStyleText = getRowThemeStyleText(this.theme, this.option.customTheme, isHidden)
 
-        .row-header {
-          cursor: ${!isGridEnabled ? (canReorder ? 'grab' : 'pointer') : 'default'};
-          border-right: 1px solid ${colors.border};
-          border-bottom: 1px solid ${colors.border};
-          box-sizing: border-box;
-        }
-        .row-header:active {
-          cursor: ${!isGridEnabled ? (canReorder ? 'grabbing' : 'pointer') : 'default'};
-        }
-        .grid-cell-name,
-        .grid-tree-cell {
-          cursor: ${canReorder ? 'grab' : 'pointer'};
-        }
-        .grid-cell-name:active,
-        .grid-tree-cell:active {
-          cursor: ${canReorder ? 'grabbing' : 'pointer'};
-        }
-        .bars-container {
-          border-bottom: 1px solid ${colors.border};
-          box-sizing: border-box;
-        }
-        .hidden-row-overlay {
-          position: absolute;
-          top: 0;
-          left: 0;
-          width: 100%;
-          height: 100%;
-          z-index: 5;
-          pointer-events: none;
-          opacity: 0.5;
-        }
-        .selected-row-overlay {
-          position: absolute;
-          top: 0;
-          left: 0;
-          width: 100%;
-          height: 100%;
-          z-index: 1;
-          pointer-events: none;
-          background-color: ${colors.rowSelected};
-          opacity: 0.5;
-        }
-        .grid-cell-editor {
-          background-color: var(--moguchart-editor-bg, ${this.theme === 'dark' ? colors.bg : '#ffffff'});
-          color: var(--moguchart-editor-text, ${colors.text});
-          border-color: var(--moguchart-editor-border, ${colors.minimapViewportBorder});
-          color-scheme: ${this.theme === 'dark' ? 'dark' : 'light'};
-        }
-        .grid-cell-editor option {
-          background-color: var(--moguchart-editor-bg, ${this.theme === 'dark' ? colors.bg : '#ffffff'});
-          color: var(--moguchart-editor-text, ${colors.text});
-        }
-        .grid-cell.drop-target-left::after,
-        .grid-cell.drop-target-right::after {
-          content: '';
-          position: absolute;
-          top: -1px;
-          bottom: -1px;
-          width: 3px;
-          background-color: #3b82f6;
-          z-index: 20;
-          pointer-events: none;
-        }
-        .grid-cell.drop-target-left::after {
-          left: 0;
-        }
-        .grid-cell.drop-target-right::after {
-          right: 0;
-        }
-      </style>
+    return html`
+      <style>${rowThemeStyleText}</style>
       <div
-        class="row-container ${this.dropPosition ? `drop-${this.dropPosition}` : ''}"
+        class="row-container ${isGridEnabled ? 'is-grid' : ''} ${canReorder ? 'can-reorder' : ''} ${this.dropPosition ? `drop-${this.dropPosition}` : ''}"
         role="row"
         aria-rowindex="${this.rowIndex + 1}"
         aria-selected="${this.isSelected ? 'true' : 'false'}"
@@ -1455,24 +1607,56 @@ export class GanttRowElement extends LitElement {
               ? (() => {
                   const isMonthMode = this.option.calendar.pxPerMonth !== undefined
                   const isTimeMode = !!this.option.calendar.showTime
-                  const columns = normalizeGridColumns(
-                    this.gridColumns ?? this.option.grid?.columns,
-                    this.option.locale,
-                    isMonthMode,
-                    isTimeMode,
-                  )
-                  const visibleColumns = columns.filter((c) => c.visible !== false)
-                  const { pinnedColumns, scrollableColumns, scrollableWidth } =
-                    partitionGridColumns(visibleColumns)
-                  const totalWidth = visibleColumns.reduce((sum, c) => sum + (c.width ?? 100), 0)
+                  const cachedLayout =
+                    this.gridColumnLayout && this.gridColumnLayout.columns === this.gridColumns
+                      ? this.gridColumnLayout
+                      : null
+                  let visibleColumns: GanttColumn[]
+                  let pinnedColumns: GanttColumn[]
+                  let scrollableColumns: GanttColumn[]
+                  let scrollableWidth: number
+                  let totalWidth: number
+                  let colIndexMap: Map<string, number> | null = null
+                  let hasVisibleWbsColumn: boolean
+                  let hasExplicitEditableColumn: boolean
+
+                  if (cachedLayout) {
+                    visibleColumns = cachedLayout.visibleColumns
+                    pinnedColumns = cachedLayout.pinnedColumns
+                    scrollableColumns = cachedLayout.scrollableColumns
+                    scrollableWidth = cachedLayout.scrollableWidth
+                    totalWidth = cachedLayout.totalWidth
+                    colIndexMap = cachedLayout.colIndexMap
+                    hasVisibleWbsColumn = cachedLayout.hasVisibleWbsColumn
+                    hasExplicitEditableColumn = cachedLayout.hasExplicitEditableColumn
+                  } else {
+                    const columns = normalizeGridColumns(
+                      this.gridColumns ?? this.option.grid?.columns,
+                      this.option.locale,
+                      isMonthMode,
+                      isTimeMode,
+                    )
+                    visibleColumns = columns.filter((c) => c.visible !== false)
+                    const partitioned = partitionGridColumns(visibleColumns)
+                    pinnedColumns = partitioned.pinnedColumns
+                    scrollableColumns = partitioned.scrollableColumns
+                    scrollableWidth = partitioned.scrollableWidth
+                    totalWidth = visibleColumns.reduce((sum, c) => sum + (c.width ?? 100), 0)
+                    hasVisibleWbsColumn = visibleColumns.some((c) => c.id === 'wbs')
+                    hasExplicitEditableColumn = visibleColumns.some(
+                      (c) => c.editable !== undefined && c.editable !== false,
+                    )
+                  }
                   const gridEditable = this.option.grid?.editable === true
                   const editTrigger = this.option.grid?.editTrigger ?? 'dblclick'
                   const isInlineEditEnabled =
-                    !this.option.readOnly &&
-                    (gridEditable || visibleColumns.some((c) => c.editable !== undefined && c.editable !== false))
+                    !this.option.readOnly && (gridEditable || hasExplicitEditableColumn)
+                  const rowSummaryDates = calculateRowSummaryDates(this.row.tasks)
 
                   const renderGridCell = (col: GanttColumn) => {
-                    const colIndex = visibleColumns.findIndex((c) => c.id === col.id) + 1
+                    const colIndex = colIndexMap
+                      ? (colIndexMap.get(col.id) ?? 1)
+                      : visibleColumns.findIndex((c) => c.id === col.id) + 1
                     const isPinned = isGridColumnPinned(col)
                     const cellValue = getGridCellValue(
                       col,
@@ -1480,6 +1664,7 @@ export class GanttRowElement extends LitElement {
                       this.row.tasks,
                       this.wbsCode,
                       this.gridCalendarOptions,
+                      rowSummaryDates,
                     )
                     const formatted = formatGridCellValue(
                       col,
@@ -1638,7 +1823,7 @@ export class GanttRowElement extends LitElement {
                                   treeEnabled &&
                                   showWbsCode &&
                                   this.wbsCode &&
-                                  !columns.some((c) => c.id === 'wbs' && c.visible !== false)
+                                  !hasVisibleWbsColumn
                                     ? html`<span class="wbs-code-badge">${this.wbsCode}</span>`
                                     : ''
                                 }
@@ -1794,9 +1979,7 @@ export class GanttRowElement extends LitElement {
                     this.option.calendar.virtualScrollX !== false &&
                     Number.isFinite(this.visibleEndX)
                   const visibleMonthLines = useVirtualX
-                    ? monthGridLines.filter(
-                        (line) => line.left >= this.visibleStartX - 2 && line.left <= this.visibleEndX + 2,
-                      )
+                    ? sliceMonthGridLines(monthGridLines, this.visibleStartX - 2, this.visibleEndX + 2)
                     : monthGridLines
                   return visibleMonthLines.map((line) => {
                     let lineColor
@@ -1824,12 +2007,24 @@ export class GanttRowElement extends LitElement {
             const cullMargin = 600
             const cullStartX = this.visibleStartX - cullMargin
             const cullEndX = this.visibleEndX + cullMargin
+            const selectedSet = this.selectedTaskIdSet
+            const draggingSet = this.draggingTaskIdSet
+            const criticalSet = this.criticalPathTaskIdSet
+            const selectedCount = selectedSet ? selectedSet.size : this.selectedTaskIds.length
+            const draggingCount = draggingSet ? draggingSet.size : this.draggingTaskIds.length
+            const isTaskInSelected = (id: string) =>
+              selectedSet ? selectedSet.has(id) : this.selectedTaskIds.includes(id)
+            const isTaskInDragging = (id: string) =>
+              draggingSet ? draggingSet.has(id) : this.draggingTaskIds.includes(id)
+            const isTaskInCritical = (id: string) =>
+              criticalSet ? criticalSet.has(id) : this.criticalPathTaskIds.includes(id)
+
             const visibleTasksWithLanes = useVirtualX
               ? tasksWithLanes.filter((task) => {
                   if (
                     this.draggingTask?.id === task.id ||
-                    this.draggingTaskIds.includes(task.id) ||
-                    this.selectedTaskIds.includes(task.id) ||
+                    isTaskInDragging(task.id) ||
+                    isTaskInSelected(task.id) ||
                     this.focusedTaskId === task.id
                   ) {
                     return true
@@ -1849,8 +2044,7 @@ export class GanttRowElement extends LitElement {
               (task) => task.id,
               (task) => {
                 const isDragging = this.draggingTask?.id === task.id
-                const isMultiDragging =
-                  !isDragging && this.draggingTaskIds.length >= 2 && this.draggingTaskIds.includes(task.id)
+                const isMultiDragging = !isDragging && draggingCount >= 2 && isTaskInDragging(task.id)
                 const displayTask = isDragging
                   ? {
                       ...task,
@@ -1858,12 +2052,11 @@ export class GanttRowElement extends LitElement {
                       end: this.draggingTask!.end,
                     }
                   : task
-                const isTaskSelected = this.selectedTaskIds.includes(task.id)
+                const isTaskSelected = isTaskInSelected(task.id)
                 const barMultiDragDx = isMultiDragging ? this.multiDragDx : 0
                 const barMultiDragDy = isMultiDragging ? this.multiDragDy : 0
                 const isPrimaryDrag =
-                  (isDragging && this.draggingTaskIds.length >= 2) ||
-                  (isTaskSelected && this.selectedTaskIds.length >= 2)
+                  (isDragging && draggingCount >= 2) || (isTaskSelected && selectedCount >= 2)
 
                 return html`
                   <gantt-bar
@@ -1877,7 +2070,7 @@ export class GanttRowElement extends LitElement {
                     .multiDragActive="${isPrimaryDrag}"
                     .multiDragSameRow="${this.multiDragSameRow}"
                     .isExporting="${this.isExporting}"
-                    .isCriticalPath="${this.criticalPathTaskIds.includes(task.id)}"
+                    .isCriticalPath="${isTaskInCritical(task.id)}"
                   />
                 `
               },

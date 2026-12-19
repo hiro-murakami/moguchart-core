@@ -71,6 +71,9 @@ export interface GanttPlugin<TConfig = any, TChart = any> {
 export class PluginManager {
   private plugins = new Map<string, { plugin: GanttPlugin; config?: any }>()
   private chart: GanttChartElement
+  private _hasOverlayRenderers = false
+  private _hasViewportChangeHooks = false
+  private _hasAfterRenderHooks = false
 
   constructor(chart: GanttChartElement) {
     this.chart = chart
@@ -86,6 +89,15 @@ export class PluginManager {
     }
 
     this.plugins.set(plugin.name, { plugin, config })
+    if (typeof plugin.renderOverlay === 'function' || typeof plugin.hooks?.renderOverlay === 'function') {
+      this._hasOverlayRenderers = true
+    }
+    if (typeof plugin.hooks?.onViewportChange === 'function') {
+      this._hasViewportChangeHooks = true
+    }
+    if (typeof plugin.hooks?.afterRender === 'function') {
+      this._hasAfterRenderHooks = true
+    }
     if (typeof plugin.install === 'function') {
       plugin.install(this.chart, config)
     }
@@ -112,12 +124,14 @@ export class PluginManager {
    * オーバーレイ描画を持つプラグインが存在するかを確認する
    */
   public hasOverlayRenderers(): boolean {
-    for (const { plugin } of this.plugins.values()) {
-      if (typeof plugin.renderOverlay === 'function' || typeof plugin.hooks?.renderOverlay === 'function') {
-        return true
-      }
-    }
-    return false
+    return this._hasOverlayRenderers
+  }
+
+  /**
+   * ビューポート変更フックを持つプラグインが存在するかを確認する
+   */
+  public hasViewportChangeHooks(): boolean {
+    return this._hasViewportChangeHooks
   }
 
   /**
@@ -340,6 +354,7 @@ export class PluginManager {
    * onViewportChange フックを一括実行する
    */
   public executeViewportChange(viewport: GanttViewportState): void {
+    if (!this._hasViewportChangeHooks) return
     for (const { plugin } of this.plugins.values()) {
       plugin.hooks?.onViewportChange?.(viewport)
     }
@@ -349,6 +364,7 @@ export class PluginManager {
    * afterRender フックを一括実行する
    */
   public executeAfterRender(): void {
+    if (!this._hasAfterRenderHooks) return
     for (const { plugin } of this.plugins.values()) {
       plugin.hooks?.afterRender?.(this.chart)
     }
@@ -362,5 +378,8 @@ export class PluginManager {
       plugin.destroy?.(this.chart)
     }
     this.plugins.clear()
+    this._hasOverlayRenderers = false
+    this._hasViewportChangeHooks = false
+    this._hasAfterRenderHooks = false
   }
 }

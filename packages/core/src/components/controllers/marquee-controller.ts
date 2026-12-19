@@ -14,6 +14,7 @@ export interface MarqueeControllerHost extends ReactiveControllerHost, HTMLEleme
   currentRowHeaderWidth: number
   calendarHeight: number
   selectedTasks: Set<string>
+  getScrollContainer?(): HTMLElement | null
   calculateLayout(): { layouts: any; taskCoords: Map<string, any>; totalHeight: number }
 }
 
@@ -120,6 +121,7 @@ export class MarqueeController implements ReactiveController {
       return
     }
 
+    const wasActive = this.isMarqueeActive
     if (!this.isMarqueeActive) {
       this.isMarqueeActive = true
     }
@@ -127,7 +129,9 @@ export class MarqueeController implements ReactiveController {
     e.preventDefault()
     window.getSelection()?.removeAllRanges()
 
-    const container = this.host.shadowRoot?.querySelector('.scroll-container') as HTMLElement | null
+    const container =
+      this.host.getScrollContainer?.() ??
+      (this.host.shadowRoot?.querySelector('.scroll-container') as HTMLElement | null)
     if (!container) return
 
     const rect = container.getBoundingClientRect()
@@ -153,6 +157,17 @@ export class MarqueeController implements ReactiveController {
       active: true,
     }
 
+    // 矩形ボックス DOM が既に存在する場合は本体フル再描画せずにスタイルを直接更新
+    const marqueeBox = this.host.shadowRoot?.querySelector(
+      '.marquee-selection-box',
+    ) as HTMLElement | null
+    if (marqueeBox) {
+      marqueeBox.style.left = `${rectLeft}px`
+      marqueeBox.style.top = `${this.host.calendarHeight + rectTop}px`
+      marqueeBox.style.width = `${rectRight - rectLeft}px`
+      marqueeBox.style.height = `${rectBottom - rectTop}px`
+    }
+
     // AABB 交差判定
     const { taskCoords } = this.host.calculateLayout()
     const intersectingTaskIds = new Set<string>()
@@ -175,16 +190,31 @@ export class MarqueeController implements ReactiveController {
 
     let newSelectedTasks: Set<string>
     if (this.marqueeDragStart.isMultiModifier) {
-      newSelectedTasks = new Set([
-        ...this.marqueeDragStart.initialSelectedTasks,
-        ...intersectingTaskIds,
-      ])
+      newSelectedTasks = new Set(this.marqueeDragStart.initialSelectedTasks)
+      for (const id of intersectingTaskIds) {
+        newSelectedTasks.add(id)
+      }
     } else {
       newSelectedTasks = intersectingTaskIds
     }
 
-    this.host.selectedTasks = newSelectedTasks
-    this.host.requestUpdate()
+    const prevSelected = this.host.selectedTasks
+    let selectionChanged = prevSelected.size !== newSelectedTasks.size
+    if (!selectionChanged) {
+      for (const id of newSelectedTasks) {
+        if (!prevSelected.has(id)) {
+          selectionChanged = true
+          break
+        }
+      }
+    }
+
+    if (selectionChanged) {
+      this.host.selectedTasks = newSelectedTasks
+    }
+    if (!wasActive || !marqueeBox || selectionChanged) {
+      this.host.requestUpdate()
+    }
 
     // オートスクロール
     this.handleAutoScroll(e, rect, container)

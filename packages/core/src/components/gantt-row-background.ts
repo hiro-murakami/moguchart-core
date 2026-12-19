@@ -18,6 +18,110 @@ interface CachedBgCell {
   index: number
 }
 
+interface SharedBgCellsCacheEntry {
+  startTime: number
+  endTime: number
+  pxPerDay: number
+  pxPerMonth: number | undefined
+  theme: 'light' | 'dark'
+  customTheme: unknown
+  isHoliday: GanttHolidayChecker | undefined
+  nonWorkingDaysKey: string
+  allCells: CachedBgCell[]
+  coloredCells: CachedBgCell[]
+}
+
+const MAX_SHARED_BG_CACHE = 8
+const sharedBgCellsCache: SharedBgCellsCacheEntry[] = []
+
+function buildNonWorkingDaysKey(days?: number[]): string {
+  if (!days) return ''
+  return days.join(',')
+}
+
+function getOrBuildSharedBgCells(
+  option: GanttChartOption,
+  theme: 'light' | 'dark',
+): { allCells: CachedBgCell[]; coloredCells: CachedBgCell[] } {
+  const cal = option.calendar
+  const startTime = cal.start.getTime()
+  const endTime = cal.end.getTime()
+  const pxPerDay = cal.pxPerDay ?? 50
+  const pxPerMonth = cal.pxPerMonth
+  const customTheme = option.customTheme
+  const isHoliday = cal.isHoliday
+  const nonWorkingDaysKey = buildNonWorkingDaysKey(cal.nonWorkingDays)
+
+  for (let i = 0; i < sharedBgCellsCache.length; i++) {
+    const entry = sharedBgCellsCache[i]
+    if (
+      entry.startTime === startTime &&
+      entry.endTime === endTime &&
+      entry.pxPerDay === pxPerDay &&
+      entry.pxPerMonth === pxPerMonth &&
+      entry.theme === theme &&
+      entry.customTheme === customTheme &&
+      entry.isHoliday === isHoliday &&
+      entry.nonWorkingDaysKey === nonWorkingDaysKey
+    ) {
+      if (i > 0) {
+        sharedBgCellsCache.splice(i, 1)
+        sharedBgCellsCache.unshift(entry)
+      }
+      return entry
+    }
+  }
+
+  const colors = getThemeColors(theme, option.customTheme)
+  const totalDays = getTotalDays(cal.start, cal.end)
+  const dayCount = Math.min(MAX_CALENDAR_DAYS, Math.max(0, Math.ceil(totalDays)))
+  const allCells: CachedBgCell[] = new Array(dayCount)
+  const coloredCells: CachedBgCell[] = []
+
+  const calStart = cal.start
+  let curDay = new Date(calStart)
+  let d1 = dayCount > 0 ? dateToX(curDay, calStart, pxPerDay, pxPerMonth) : 0
+
+  for (let i = 0; i < dayCount; i++) {
+    const day = i === 0 ? curDay : new Date(curDay)
+    const color = getCalendarColor(day, colors, isHoliday, cal)
+    const nextDay = new Date(day)
+    nextDay.setDate(day.getDate() + 1)
+    const d2 = dateToX(nextDay, calStart, pxPerDay, pxPerMonth)
+    const cell: CachedBgCell = {
+      left: d1,
+      width: d2 - d1,
+      color,
+      date: day,
+      index: i,
+    }
+    allCells[i] = cell
+    if (color && color !== 'transparent') {
+      coloredCells.push(cell)
+    }
+    curDay = nextDay
+    d1 = d2
+  }
+
+  const newEntry: SharedBgCellsCacheEntry = {
+    startTime,
+    endTime,
+    pxPerDay,
+    pxPerMonth,
+    theme,
+    customTheme,
+    isHoliday,
+    nonWorkingDaysKey,
+    allCells,
+    coloredCells,
+  }
+  sharedBgCellsCache.unshift(newEntry)
+  if (sharedBgCellsCache.length > MAX_SHARED_BG_CACHE) {
+    sharedBgCellsCache.pop()
+  }
+  return newEntry
+}
+
 function findCellRange(cells: CachedBgCell[], startX: number, endX: number): [number, number] {
   if (cells.length === 0 || endX <= startX) return [0, -1]
 
@@ -68,22 +172,6 @@ export class GanttRowBackgroundElement extends LitElement {
   @property({ type: Boolean })
   isExporting = false
 
-  private get totalDays() {
-    return getTotalDays(this.option.calendar.start, this.option.calendar.end)
-  }
-
-  // dayセルのキャッシュ（start/end/pxPerDay/pxPerMonth/theme/休日設定が変わらない限り再利用）
-  private _cachedCells: CachedBgCell[] | null = null
-  private _cachedColoredCells: CachedBgCell[] | null = null
-  private _cachedCellsStartTime = 0
-  private _cachedCellsEndTime = 0
-  private _cachedCellsPxPerDay = 0
-  private _cachedCellsPxPerMonth: number | undefined = undefined
-  private _cachedCellsTheme = ''
-  private _cachedCustomThemeRef: unknown = undefined
-  private _cachedIsHoliday: GanttHolidayChecker | undefined = undefined
-  private _cachedNonWorkingDays: number[] | undefined = undefined
-
   static styles = css`
     :host {
       position: absolute;
@@ -105,65 +193,7 @@ export class GanttRowBackgroundElement extends LitElement {
   `
 
   render() {
-    const colors = getThemeColors(this.theme, this.option.customTheme)
-    const startTime = this.option.calendar.start.getTime()
-    const endTime = this.option.calendar.end.getTime()
-    const pxPerDay = this.option.calendar.pxPerDay ?? 50
-    const pxPerMonth = this.option.calendar.pxPerMonth
-
-    if (
-      !this._cachedCells ||
-      startTime !== this._cachedCellsStartTime ||
-      endTime !== this._cachedCellsEndTime ||
-      pxPerDay !== this._cachedCellsPxPerDay ||
-      pxPerMonth !== this._cachedCellsPxPerMonth ||
-      this.theme !== this._cachedCellsTheme ||
-      this.option.customTheme !== this._cachedCustomThemeRef ||
-      this.option.calendar.isHoliday !== this._cachedIsHoliday ||
-      this.option.calendar.nonWorkingDays !== this._cachedNonWorkingDays
-    ) {
-      this._cachedCellsStartTime = startTime
-      this._cachedCellsEndTime = endTime
-      this._cachedCellsPxPerDay = pxPerDay
-      this._cachedCellsPxPerMonth = pxPerMonth
-      this._cachedCellsTheme = this.theme
-      this._cachedCustomThemeRef = this.option.customTheme
-      this._cachedIsHoliday = this.option.calendar.isHoliday
-      this._cachedNonWorkingDays = this.option.calendar.nonWorkingDays
-
-      const dayCount = Math.min(MAX_CALENDAR_DAYS, Math.max(0, Math.ceil(this.totalDays)))
-      const allCells: CachedBgCell[] = new Array(dayCount)
-      const coloredCells: CachedBgCell[] = []
-
-      for (let i = 0; i < dayCount; i++) {
-        const day = new Date(this.option.calendar.start)
-        day.setDate(day.getDate() + i)
-        const color = getCalendarColor(
-          day,
-          colors,
-          this.option.calendar.isHoliday,
-          this.option.calendar,
-        )
-        const nextDay = new Date(day)
-        nextDay.setDate(day.getDate() + 1)
-        const d1 = dateToX(day, this.option.calendar.start, pxPerDay, pxPerMonth)
-        const d2 = dateToX(nextDay, this.option.calendar.start, pxPerDay, pxPerMonth)
-        const cell: CachedBgCell = {
-          left: d1,
-          width: d2 - d1,
-          color,
-          date: day,
-          index: i,
-        }
-        allCells[i] = cell
-        if (color && color !== 'transparent') {
-          coloredCells.push(cell)
-        }
-      }
-
-      this._cachedCells = allCells
-      this._cachedColoredCells = coloredCells
-    }
+    const { allCells, coloredCells } = getOrBuildSharedBgCells(this.option, this.theme)
 
     const useVirtualX =
       !this.isExporting &&
@@ -173,7 +203,7 @@ export class GanttRowBackgroundElement extends LitElement {
     const chartBackgroundRenderer = this.option.customRendering?.chartBackground
 
     if (chartBackgroundRenderer) {
-      const cells = this._cachedCells!
+      const cells = allCells
       const [firstIdx, lastIdx] = useVirtualX
         ? findCellRange(cells, this.visibleStartX, this.visibleEndX)
         : [0, cells.length - 1]
@@ -210,7 +240,6 @@ export class GanttRowBackgroundElement extends LitElement {
     }
 
     // 標準スパース描画モード: 色付きのセル（週末・祝日・カスタム曜日色）のみを可視範囲内で出力
-    const coloredCells = this._cachedColoredCells!
     if (coloredCells.length === 0) return html``
 
     const [firstIdx, lastIdx] = useVirtualX

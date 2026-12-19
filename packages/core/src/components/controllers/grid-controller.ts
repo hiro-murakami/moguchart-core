@@ -35,6 +35,19 @@ import type {
 } from '../../core/types.js'
 import { computeRowWbsCodes } from '../../core/wbs.js'
 
+export interface CachedGridColumnLayout {
+  columns: GanttColumn[]
+  visibleColumns: GanttColumn[]
+  pinnedColumns: GanttColumn[]
+  scrollableColumns: GanttColumn[]
+  pinnedWidth: number
+  scrollableWidth: number
+  totalWidth: number
+  colIndexMap: Map<string, number>
+  hasVisibleWbsColumn: boolean
+  hasExplicitEditableColumn: boolean
+}
+
 export interface GridControllerHost extends ReactiveControllerHost, HTMLElement {
   option: GanttChartOption
   rows: GanttRow[]
@@ -86,6 +99,23 @@ export class GridController implements ReactiveController {
   private _lastExplicitColumnWidths: Map<string, number | undefined> = new Map()
   public _userColumnOrder: string[] | null = null
   private _lastExplicitColumnOrderKey: string | null = null
+  private _columnsCacheVersion = 0
+  private _effectiveColumnsCache: {
+    optionRef: GanttChartOption | undefined
+    currentColsRef: GanttColumn[] | null
+    isMonthMode: boolean
+    isTimeMode: boolean
+    userOrderRef: string[] | null
+    version: number
+    columns: GanttColumn[] | undefined
+    visibleColumns: GanttColumn[]
+    columnLayout: CachedGridColumnLayout | null
+  } | null = null
+
+  public invalidateColumnsCache(): void {
+    this._columnsCacheVersion++
+    this._effectiveColumnsCache = null
+  }
 
   constructor(host: GridControllerHost) {
     this.host = host
@@ -103,6 +133,7 @@ export class GridController implements ReactiveController {
    */
   public syncWithOption(hadPreviousOption: boolean): void {
     this.currentGridColumns = null
+    this.invalidateColumnsCache()
     const option = this.host.option
 
     if (option?.grid?.sortState !== undefined) {
@@ -165,15 +196,44 @@ export class GridController implements ReactiveController {
     this.clampGridScrollLeft()
   }
 
-  public get effectiveGridColumns(): GanttColumn[] | undefined {
-    const gridOpt = this.host.option?.grid
-    if (!gridOpt || gridOpt.enabled === false) return undefined
-    if (!gridOpt.columns && gridOpt.enabled !== true) return undefined
-    const baseColumns = this.currentGridColumns ?? gridOpt.columns
+  private computeEffectiveColumnsEntry() {
+    const option = this.host.option
+    const gridOpt = option?.grid
     const isMonthMode =
-      this.host.effectivePxPerMonth !== undefined || this.host.option?.calendar?.pxPerMonth !== undefined
-    const isTimeMode = !!this.host.option?.calendar?.showTime
-    const normalized = normalizeGridColumns(baseColumns, this.host.option?.locale, isMonthMode, isTimeMode)
+      this.host.effectivePxPerMonth !== undefined || option?.calendar?.pxPerMonth !== undefined
+    const isTimeMode = !!option?.calendar?.showTime
+    const cached = this._effectiveColumnsCache
+
+    if (
+      cached &&
+      cached.optionRef === option &&
+      cached.currentColsRef === this.currentGridColumns &&
+      cached.isMonthMode === isMonthMode &&
+      cached.isTimeMode === isTimeMode &&
+      cached.userOrderRef === this._userColumnOrder &&
+      cached.version === this._columnsCacheVersion
+    ) {
+      return cached
+    }
+
+    if (!gridOpt || gridOpt.enabled === false || (!gridOpt.columns && gridOpt.enabled !== true)) {
+      const entry = {
+        optionRef: option,
+        currentColsRef: this.currentGridColumns,
+        isMonthMode,
+        isTimeMode,
+        userOrderRef: this._userColumnOrder,
+        version: this._columnsCacheVersion,
+        columns: undefined,
+        visibleColumns: [] as GanttColumn[],
+        columnLayout: null,
+      }
+      this._effectiveColumnsCache = entry
+      return entry
+    }
+
+    const baseColumns = this.currentGridColumns ?? gridOpt.columns
+    const normalized = normalizeGridColumns(baseColumns, option?.locale, isMonthMode, isTimeMode)
     let result = normalized.map((col) => {
       const userW = this._userColumnWidths.get(col.id)
       return userW !== undefined ? { ...col, width: userW } : col
@@ -188,7 +248,56 @@ export class GridController implements ReactiveController {
         return idxA - idxB
       })
     }
-    return result
+    const visibleColumns = result.filter((c) => c.visible !== false)
+    const partitioned = partitionGridColumns(visibleColumns)
+    const colIndexMap = new Map<string, number>()
+    let totalWidth = 0
+    let hasVisibleWbsColumn = false
+    let hasExplicitEditableColumn = false
+    for (let i = 0; i < visibleColumns.length; i++) {
+      const c = visibleColumns[i]
+      colIndexMap.set(c.id, i + 1)
+      totalWidth += c.width ?? 100
+      if (c.id === 'wbs') hasVisibleWbsColumn = true
+      if (c.editable !== undefined && c.editable !== false) hasExplicitEditableColumn = true
+    }
+    const columnLayout: CachedGridColumnLayout = {
+      columns: result,
+      visibleColumns,
+      pinnedColumns: partitioned.pinnedColumns,
+      scrollableColumns: partitioned.scrollableColumns,
+      pinnedWidth: partitioned.pinnedWidth,
+      scrollableWidth: partitioned.scrollableWidth,
+      totalWidth,
+      colIndexMap,
+      hasVisibleWbsColumn,
+      hasExplicitEditableColumn,
+    }
+    const entry = {
+      optionRef: option,
+      currentColsRef: this.currentGridColumns,
+      isMonthMode,
+      isTimeMode,
+      userOrderRef: this._userColumnOrder,
+      version: this._columnsCacheVersion,
+      columns: result,
+      visibleColumns,
+      columnLayout,
+    }
+    this._effectiveColumnsCache = entry
+    return entry
+  }
+
+  public get effectiveGridColumns(): GanttColumn[] | undefined {
+    return this.computeEffectiveColumnsEntry().columns
+  }
+
+  public get visibleGridColumns(): GanttColumn[] {
+    return this.computeEffectiveColumnsEntry().visibleColumns
+  }
+
+  public get gridColumnLayout(): CachedGridColumnLayout | null {
+    return this.computeEffectiveColumnsEntry().columnLayout
   }
 
   public getGridColumnById(columnId: string): GanttColumn | undefined {
@@ -203,9 +312,13 @@ export class GridController implements ReactiveController {
   }
 
   private getMaxGridScrollLeft(columns?: GanttColumn[]): number {
-    const cols = columns ?? this.effectiveGridColumns
-    if (!cols) return 0
-    const visibleColumns = cols.filter((c) => c.visible !== false)
+    if (!columns) {
+      const layout = this.gridColumnLayout
+      if (!layout) return 0
+      const scrollableViewportWidth = Math.max(0, this.host.currentRowHeaderWidth - layout.pinnedWidth)
+      return Math.max(0, layout.scrollableWidth - scrollableViewportWidth)
+    }
+    const visibleColumns = columns.filter((c) => c.visible !== false)
     const { pinnedWidth, scrollableWidth } = partitionGridColumns(visibleColumns)
     const scrollableViewportWidth = Math.max(0, this.host.currentRowHeaderWidth - pinnedWidth)
     return Math.max(0, scrollableWidth - scrollableViewportWidth)
@@ -287,6 +400,7 @@ export class GridController implements ReactiveController {
       this._userColumnWidths.set(e.detail.columnId, e.detail.width)
     }
     this.currentGridColumns = e.detail.columns
+    this.invalidateColumnsCache()
     this.clampGridScrollLeft()
     this.host.requestUpdate()
     this.host.dispatchEvent(
@@ -320,6 +434,7 @@ export class GridController implements ReactiveController {
       this._userColumnOrder = e.detail.columns.map((c) => c.id)
     }
     this.currentGridColumns = e.detail.columns
+    this.invalidateColumnsCache()
     this.host.requestUpdate()
     this.host.dispatchEvent(
       new CustomEvent<ColumnReorderEventDetail>('column-reorder', {
@@ -458,12 +573,40 @@ export class GridController implements ReactiveController {
       const next = Math.max(0, Math.min(maxScroll, this.currentGridScrollLeft + dx))
       if (next !== this.currentGridScrollLeft) {
         this.currentGridScrollLeft = next
-        this.host.requestUpdate()
+        this.syncGridScrollDOM(next)
       }
       return true
     }
 
     return false
+  }
+
+  private syncGridScrollDOM(scrollLeft: number): void {
+    const shadow = this.host.shadowRoot
+    if (!shadow) return
+    const cal = shadow.querySelector('gantt-calendar') as (HTMLElement & {
+      syncGridScrollLeft?: (val: number) => void
+    }) | null
+    cal?.syncGridScrollLeft?.(scrollLeft)
+
+    const rows = shadow.querySelectorAll('gantt-row')
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i] as HTMLElement & { syncGridScrollLeft?: (val: number) => void }
+      row.syncGridScrollLeft?.(scrollLeft)
+    }
+
+    const footerTrack =
+      (shadow.querySelector('.grid-footer-cells-container .grid-scrollable-track') as HTMLElement | null) ??
+      (shadow.querySelector('.grid-footer-cells-container:not(.has-pinned-columns)') as HTMLElement | null)
+    if (footerTrack) {
+      footerTrack.style.transform = `translateX(-${scrollLeft}px)`
+    }
+    const footerPinned = shadow.querySelector(
+      '.grid-footer-cells-container .grid-pinned-left',
+    ) as HTMLElement | null
+    if (footerPinned) {
+      footerPinned.classList.toggle('has-scroll-shadow', scrollLeft > 0)
+    }
   }
 
   private emitCellSelectionChange(): void {

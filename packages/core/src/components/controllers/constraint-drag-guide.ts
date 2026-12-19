@@ -560,8 +560,18 @@ export class ConstraintDragGuideManager {
     window.removeEventListener('blur', this.handleGlobalDragTerminate)
   }
 
+  private _cachedSingleTaskKey: { rowsRef: GanttRow[]; idStr: string; task: GanttTask | undefined } | null = null
+  private _cachedMultiConstraints: {
+    rowsRef: GanttRow[]
+    selectedIdsKey: string
+    strictestSnet: { constraint: TaskConstraintInfo; boundaryDate: Date; minAllowedDx: number } | null
+    strictestFnlt: { constraint: TaskConstraintInfo; boundaryDate: Date; maxAllowedDx: number } | null
+  } | null = null
+
   public clear(): void {
     this.activeState = null
+    this._cachedSingleTaskKey = null
+    this._cachedMultiConstraints = null
     this.detachGlobalSafetyListeners()
     this.hideAllElements()
   }
@@ -602,7 +612,7 @@ export class ConstraintDragGuideManager {
 
     // 1. 複数タスク一括移動時（最も厳しい SNET / FNLT を同時表示可能）
     if (isMoveOperation && selectedIds && selectedIds.length >= 2) {
-      const selectedSet = new Set(selectedIds.map(String))
+      const selectedIdsKey = selectedIds.map(String).join('\0')
       let strictestSnet: {
         constraint: TaskConstraintInfo
         boundaryDate: Date
@@ -614,28 +624,44 @@ export class ConstraintDragGuideManager {
         maxAllowedDx: number
       } | null = null
 
-      for (const row of this.host.rows) {
-        for (const task of row.tasks) {
-          if (!selectedSet.has(String(task.id))) continue
-          const constraint = extractTaskConstraint(task)
-          if (!constraint) continue
+      if (
+        this._cachedMultiConstraints &&
+        this._cachedMultiConstraints.rowsRef === this.host.rows &&
+        this._cachedMultiConstraints.selectedIdsKey === selectedIdsKey
+      ) {
+        strictestSnet = this._cachedMultiConstraints.strictestSnet
+        strictestFnlt = this._cachedMultiConstraints.strictestFnlt
+      } else {
+        const selectedSet = new Set(selectedIds.map(String))
+        for (const row of this.host.rows) {
+          for (const task of row.tasks) {
+            if (!selectedSet.has(String(task.id))) continue
+            const constraint = extractTaskConstraint(task)
+            if (!constraint) continue
 
-          const origStart = new Date(task.start)
-          const origEnd = new Date(task.end)
-          const boundaryDate = constraint.date
+            const origStart = new Date(task.start)
+            const origEnd = new Date(task.end)
+            const boundaryDate = constraint.date
 
-          if (constraint.type === 'SNET') {
-            const minAllowedDx = this.host.getDateX(boundaryDate) - this.host.getDateX(origStart)
-            if (!strictestSnet || minAllowedDx > strictestSnet.minAllowedDx) {
-              strictestSnet = { constraint, boundaryDate, minAllowedDx }
-            }
-          } else if (constraint.type === 'FNLT') {
-            const refEdge = constraint.isMilestone ? origStart : origEnd
-            const maxAllowedDx = this.host.getDateX(boundaryDate) - this.host.getDateX(refEdge)
-            if (!strictestFnlt || maxAllowedDx < strictestFnlt.maxAllowedDx) {
-              strictestFnlt = { constraint, boundaryDate, maxAllowedDx }
+            if (constraint.type === 'SNET') {
+              const minAllowedDx = this.host.getDateX(boundaryDate) - this.host.getDateX(origStart)
+              if (!strictestSnet || minAllowedDx > strictestSnet.minAllowedDx) {
+                strictestSnet = { constraint, boundaryDate, minAllowedDx }
+              }
+            } else if (constraint.type === 'FNLT') {
+              const refEdge = constraint.isMilestone ? origStart : origEnd
+              const maxAllowedDx = this.host.getDateX(boundaryDate) - this.host.getDateX(refEdge)
+              if (!strictestFnlt || maxAllowedDx < strictestFnlt.maxAllowedDx) {
+                strictestFnlt = { constraint, boundaryDate, maxAllowedDx }
+              }
             }
           }
+        }
+        this._cachedMultiConstraints = {
+          rowsRef: this.host.rows,
+          selectedIdsKey,
+          strictestSnet,
+          strictestFnlt,
         }
       }
 
@@ -688,11 +714,24 @@ export class ConstraintDragGuideManager {
     // 2. 単一タスクの移動またはリサイズ時
     let targetTask: GanttTask | undefined
     const idStr = String(detail.id)
-    for (const row of this.host.rows) {
-      const found = row.tasks.find((t) => String(t.id) === idStr)
-      if (found) {
-        targetTask = found
-        break
+    if (
+      this._cachedSingleTaskKey &&
+      this._cachedSingleTaskKey.rowsRef === this.host.rows &&
+      this._cachedSingleTaskKey.idStr === idStr
+    ) {
+      targetTask = this._cachedSingleTaskKey.task
+    } else {
+      for (const row of this.host.rows) {
+        const found = row.tasks.find((t) => String(t.id) === idStr)
+        if (found) {
+          targetTask = found
+          break
+        }
+      }
+      this._cachedSingleTaskKey = {
+        rowsRef: this.host.rows,
+        idStr,
+        task: targetTask,
       }
     }
 

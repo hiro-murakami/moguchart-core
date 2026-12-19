@@ -1,4 +1,4 @@
-import { LitElement, html, css, nothing, render } from 'lit'
+import { LitElement, html, css, nothing, render, type PropertyValues } from 'lit'
 import { customElement, property, state } from 'lit/decorators.js'
 import type {
   GanttChartOption,
@@ -124,6 +124,33 @@ function slicePositionedRange<T extends PositionedRange>(
   }
 }
 
+interface CalendarThemeStyleCacheEntry {
+  theme: 'light' | 'dark'
+  customTheme: unknown
+  cssText: string
+}
+
+const calendarThemeStyleCache: CalendarThemeStyleCacheEntry[] = []
+
+function getCalendarThemeStyleText(
+  theme: 'light' | 'dark',
+  customTheme: GanttChartOption['customTheme'],
+): string {
+  for (let i = 0; i < calendarThemeStyleCache.length; i++) {
+    const entry = calendarThemeStyleCache[i]
+    if (entry.theme === theme && entry.customTheme === customTheme) {
+      return entry.cssText
+    }
+  }
+  const colors = getThemeColors(theme, customTheme)
+  const cssText = `:host{--moguchart-cal-bg:${colors.calendarBg};--moguchart-cal-border:${colors.border};--moguchart-cal-text:${colors.text};--moguchart-cal-surface:${colors.bg};}`
+  calendarThemeStyleCache.unshift({ theme, customTheme, cssText })
+  if (calendarThemeStyleCache.length > 8) {
+    calendarThemeStyleCache.pop()
+  }
+  return cssText
+}
+
 @customElement('gantt-calendar')
 export class GanttCalendarElement extends LitElement {
   @property({ type: Object }) option!: GanttChartOption
@@ -138,7 +165,36 @@ export class GanttCalendarElement extends LitElement {
   @property({ attribute: false }) calendarDayContent?: (context: CalendarDayCellContext) => string | unknown
   @property({ attribute: false }) calendarWeekContent?: (context: CalendarWeekCellContext) => string | unknown
   @property({ attribute: false }) calendarHourContent?: (context: CalendarHourCellContext) => string | unknown
-  @property({ type: Number }) gridScrollLeft = 0
+  private _gridScrollLeft = 0
+  @property({ type: Number })
+  get gridScrollLeft(): number {
+    return this._gridScrollLeft
+  }
+  set gridScrollLeft(val: number) {
+    const oldVal = this._gridScrollLeft
+    if (oldVal === val) return
+    this._gridScrollLeft = val
+    this.requestUpdate('gridScrollLeft', oldVal)
+  }
+
+  /**
+   * 親チャートのグリッド横スクロール時に Lit 再描画を起こさずヘッダートラックの transform とシャドウだけを同期する
+   */
+  public syncGridScrollLeft(scrollLeft: number): void {
+    this._gridScrollLeft = scrollLeft
+    const root = this.shadowRoot
+    if (!root) return
+    const track =
+      (root.querySelector('.grid-scrollable-track') as HTMLElement | null) ??
+      (root.querySelector('.grid-header-container:not(.has-pinned-columns)') as HTMLElement | null)
+    if (track) {
+      track.style.transform = `translateX(-${scrollLeft}px)`
+    }
+    const pinned = root.querySelector('.grid-pinned-left') as HTMLElement | null
+    if (pinned) {
+      pinned.classList.toggle('has-scroll-shadow', scrollLeft > 0)
+    }
+  }
   @property({ type: Array }) gridColumns?: GanttColumn[]
   @property({ type: Object }) sortState: GridSortState | null = null
   @property({ type: Number }) visibleStartX = 0
@@ -329,24 +385,45 @@ export class GanttCalendarElement extends LitElement {
     )
   }
 
-  protected updated() {
-    // cornerContent が指定されている場合、corner-content-slot または label-placeholder に DOM 要素を注入する
-    const placeholder = this.shadowRoot?.querySelector('.label-placeholder') as HTMLElement | null
-    if (!placeholder) return
-    // 既存の cornerContent 要素を削除（再レンダリング時の重複防止）
-    const existing = placeholder.querySelector('.corner-content-root')
-    if (existing) existing.remove()
-    if (this.cornerContent) {
-      const content = this.cornerContent()
-      const targetSlot = (placeholder.querySelector('.corner-content-slot') as HTMLElement | null) ?? placeholder
-      if (content instanceof HTMLElement) {
-        content.classList.add('corner-content-root')
-        targetSlot.appendChild(content)
+  private _cachedShowTimeDays: {
+    startTime: number
+    endTime: number
+    pxPerDay: number
+    items: ShowTimeSeg[]
+  } | null = null
+
+  protected updated(changedProperties: PropertyValues) {
+    // cornerContent が指定されている場合のみ DOM 要素を再注入
+    if (
+      changedProperties.has('cornerContent') ||
+      changedProperties.has('option') ||
+      changedProperties.has('gridColumns')
+    ) {
+      const placeholder = this.shadowRoot?.querySelector('.label-placeholder') as HTMLElement | null
+      if (placeholder) {
+        const existing = placeholder.querySelector('.corner-content-root')
+        if (existing) existing.remove()
+        if (this.cornerContent) {
+          const content = this.cornerContent()
+          const targetSlot = (placeholder.querySelector('.corner-content-slot') as HTMLElement | null) ?? placeholder
+          if (content instanceof HTMLElement) {
+            content.classList.add('corner-content-root')
+            targetSlot.appendChild(content)
+          }
+        }
       }
     }
 
-    // カレンダーセルのカスタムレンダリング注入
-    this.injectCalendarCustomContent()
+    // カレンダーセルのカスタムレンダリングが設定されている場合のみ注入
+    if (
+      this.calendarQuarterContent ||
+      this.calendarMonthContent ||
+      this.calendarWeekContent ||
+      this.calendarDayContent ||
+      this.calendarHourContent
+    ) {
+      this.injectCalendarCustomContent()
+    }
   }
 
   /**
@@ -955,6 +1032,9 @@ export class GanttCalendarElement extends LitElement {
       position: sticky;
       top: 0;
       z-index: 500;
+      background: var(--moguchart-cal-bg, #f8fafc);
+      border-bottom: 2px solid var(--moguchart-cal-border, #e2e8f0);
+      color: var(--moguchart-cal-text, #1e293b);
     }
     .label-placeholder {
       flex-shrink: 0;
@@ -968,6 +1048,7 @@ export class GanttCalendarElement extends LitElement {
       justify-content: flex-end;
       padding-right: 4px;
       overflow: hidden;
+      border-right: 1px solid var(--moguchart-cal-border, #e2e8f0);
     }
     .column-resizer {
       position: absolute;
@@ -1059,6 +1140,8 @@ export class GanttCalendarElement extends LitElement {
     }
     .months-container {
       display: flex;
+      background: var(--moguchart-cal-surface, #ffffff);
+      border-bottom: 1px solid var(--moguchart-cal-border, #e2e8f0);
     }
     .month-cell {
       box-sizing: border-box;
@@ -1099,6 +1182,7 @@ export class GanttCalendarElement extends LitElement {
     }
     .hours-container {
       display: flex;
+      border-top: 1px solid var(--moguchart-cal-border, #e2e8f0);
     }
     .hour-cell {
       text-align: center;
@@ -1476,37 +1560,53 @@ export class GanttCalendarElement extends LitElement {
       background-size: ${dayWidth}px 100%, ${hourWidth}px 100%;
       background-position: ${dayBgPos}, ${hourBgPos};
     `
-    // showTime モード: 深夜0時を日付境界とする日ごとのセグメントを生成
-    const showTimeDays: ShowTimeSeg[] = []
+    // showTime モード: 深夜0時を日付境界とする日ごとのセグメントを生成（キャッシュ）
+    let showTimeDays: ShowTimeSeg[] = []
     if (this.option.calendar.showTime) {
-      const calStart = this.option.calendar.start
-      const calEnd = this.option.calendar.end
-      let cur = new Date(calStart)
-      cur.setHours(0, 0, 0, 0)
-      let accShowTimeLeft = 0
-      let segIdx = 0
-      if (!Number.isNaN(cur.getTime()) && !Number.isNaN(calEnd.getTime())) {
-        while (cur.getTime() < calEnd.getTime() && segIdx < MAX_CALENDAR_DAYS) {
-          const segStart = cur.getTime() < calStart.getTime() ? calStart : cur
-          const nextDay = new Date(cur)
-          nextDay.setDate(nextDay.getDate() + 1)
-          const segEnd = nextDay.getTime() > calEnd.getTime() ? calEnd : nextDay
-          const hStart = segStart.getHours()
-          const hEndRaw = segEnd.getHours()
-          const hasFraction = segEnd.getMinutes() > 0 || segEnd.getSeconds() > 0 || segEnd.getMilliseconds() > 0
-          const hEnd = hEndRaw === 0 && !hasFraction ? 24 : hasFraction ? hEndRaw + 1 : hEndRaw
-          const durationHours = (segEnd.getTime() - segStart.getTime()) / (1000 * 60 * 60)
-          const widthPx = durationHours * hourWidth
-          showTimeDays.push({
-            date: new Date(cur),
-            hStart,
-            hEnd,
-            left: accShowTimeLeft,
-            width: widthPx,
-            segIndex: segIdx++,
-          })
-          accShowTimeLeft += widthPx
-          cur = new Date(nextDay)
+      const cachedShowTime = this._cachedShowTimeDays
+      if (
+        cachedShowTime &&
+        cachedShowTime.startTime === startTime &&
+        cachedShowTime.endTime === endTime &&
+        cachedShowTime.pxPerDay === pxPerDay
+      ) {
+        showTimeDays = cachedShowTime.items
+      } else {
+        const calStart = this.option.calendar.start
+        const calEnd = this.option.calendar.end
+        let cur = new Date(calStart)
+        cur.setHours(0, 0, 0, 0)
+        let accShowTimeLeft = 0
+        let segIdx = 0
+        if (!Number.isNaN(cur.getTime()) && !Number.isNaN(calEnd.getTime())) {
+          while (cur.getTime() < calEnd.getTime() && segIdx < MAX_CALENDAR_DAYS) {
+            const segStart = cur.getTime() < calStart.getTime() ? calStart : cur
+            const nextDay = new Date(cur)
+            nextDay.setDate(nextDay.getDate() + 1)
+            const segEnd = nextDay.getTime() > calEnd.getTime() ? calEnd : nextDay
+            const hStart = segStart.getHours()
+            const hEndRaw = segEnd.getHours()
+            const hasFraction = segEnd.getMinutes() > 0 || segEnd.getSeconds() > 0 || segEnd.getMilliseconds() > 0
+            const hEnd = hEndRaw === 0 && !hasFraction ? 24 : hasFraction ? hEndRaw + 1 : hEndRaw
+            const durationHours = (segEnd.getTime() - segStart.getTime()) / (1000 * 60 * 60)
+            const widthPx = durationHours * hourWidth
+            showTimeDays.push({
+              date: new Date(cur),
+              hStart,
+              hEnd,
+              left: accShowTimeLeft,
+              width: widthPx,
+              segIndex: segIdx++,
+            })
+            accShowTimeLeft += widthPx
+            cur = new Date(nextDay)
+          }
+        }
+        this._cachedShowTimeDays = {
+          startTime,
+          endTime,
+          pxPerDay,
+          items: showTimeDays,
         }
       }
     }
@@ -1522,24 +1622,10 @@ export class GanttCalendarElement extends LitElement {
         ? this.getDateX(lastMonth.end)
         : this.getDateX(this.option.calendar.end)
 
+    const calendarThemeStyleText = getCalendarThemeStyleText(this.theme, this.option.customTheme)
+
     return html`
-      <style>
-        :host {
-          background: ${colors.calendarBg};
-          border-bottom: 2px solid ${colors.border};
-          color: ${colors.text};
-        }
-        .label-placeholder {
-          border-right: 1px solid ${colors.border};
-        }
-        .months-container {
-          background: ${colors.bg};
-          border-bottom: 1px solid ${colors.border};
-        }
-        .hours-container {
-          border-top: 1px solid ${colors.border};
-        }
-      </style>
+      <style>${calendarThemeStyleText}</style>
       <div
         class="label-placeholder"
         role="${this.isGridEnabled ? 'row' : 'columnheader'}"
@@ -1768,11 +1854,15 @@ export class GanttCalendarElement extends LitElement {
           const startX = this.getDateX(this.option.calendar.start)
           const endX = this.getDateX(this.option.calendar.end)
           const lines: unknown[] = []
-          for (const m of months) {
+          for (let i = 0; i < months.length; i++) {
+            const m = months[i]
             if (!m.start) continue
-            const x = this.getDateX(m.start)
+            const x = m.left
             if (x <= startX) continue
-            if (useVirtualX && (x < this.visibleStartX - 2 || x > this.visibleEndX + 2)) continue
+            if (useVirtualX) {
+              if (x < this.visibleStartX - 2) continue
+              if (x > this.visibleEndX + 2) break
+            }
             const isYearBoundary = m.month === 0
             let lineColor
             let lineZIndex = 1

@@ -412,12 +412,11 @@ export function getGridCellValue(
   tasks: GanttTask[],
   wbsCode?: string,
   calendarOptions?: AutoScheduleOptions,
+  precomputedSummary?: ReturnType<typeof calculateRowSummaryDates>,
 ): any {
   if (column.valueGetter) {
     return column.valueGetter(row, tasks, wbsCode)
   }
-
-  const summary = calculateRowSummaryDates(tasks)
 
   switch (column.id) {
     case 'wbs':
@@ -427,21 +426,23 @@ export function getGridCellValue(
     case 'startDate':
     case 'startMonth':
     case 'startDateTime':
-      return summary.start
+      return (precomputedSummary ?? calculateRowSummaryDates(tasks)).start
     case 'endDate':
     case 'endMonth':
     case 'endDateTime':
-      return summary.end
+      return (precomputedSummary ?? calculateRowSummaryDates(tasks)).end
     case 'duration':
-      return summary.durationDays
-    case 'workingDays':
+      return (precomputedSummary ?? calculateRowSummaryDates(tasks)).durationDays
+    case 'workingDays': {
+      const summary = precomputedSummary ?? calculateRowSummaryDates(tasks)
       if (!summary.start || !summary.end) return 0
       if (tasks.length > 0 && tasks.every((t) => isMilestoneTask(t))) return 0
       return countWorkingDays(summary.start, summary.end, calendarOptions)
+    }
     case 'progress':
-      return summary.progress
+      return (precomputedSummary ?? calculateRowSummaryDates(tasks)).progress
     case 'deadline':
-      return summary.deadline
+      return (precomputedSummary ?? calculateRowSummaryDates(tasks)).deadline
     default:
       if (
         column.field &&
@@ -1398,29 +1399,24 @@ function isEmptyGridSortValue(val: any): boolean {
   return false
 }
 
-/**
- * 2つの行の特定カラム値を比較する（空値は昇順・降順ともに末尾へ配置）
- */
-export function compareGridRowValues(
+const GRID_SORT_COLLATOR =
+  typeof Intl !== 'undefined' && typeof Intl.Collator === 'function'
+    ? new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+    : null
+
+function comparePrecomputedGridValues(
+  valA: any,
+  valB: any,
   rowA: GanttRow,
   rowB: GanttRow,
   column: GanttColumn,
-  direction: GridSortDirection,
-  wbsCodes?: Map<string, string>,
-  calendarOptions?: AutoScheduleOptions,
+  sign: number,
 ): number {
-  const tasksA = rowA.tasks ?? []
-  const tasksB = rowB.tasks ?? []
-  const valA = getGridCellValue(column, rowA, tasksA, wbsCodes?.get(rowA.id), calendarOptions)
-  const valB = getGridCellValue(column, rowB, tasksB, wbsCodes?.get(rowB.id), calendarOptions)
-
   const emptyA = isEmptyGridSortValue(valA)
   const emptyB = isEmptyGridSortValue(valB)
   if (emptyA && emptyB) return 0
   if (emptyA) return 1
   if (emptyB) return -1
-
-  const sign = direction === 'desc' ? -1 : 1
 
   if (column.comparator) {
     return column.comparator(valA, valB, rowA, rowB) * sign
@@ -1438,7 +1434,31 @@ export function compareGridRowValues(
     return (valA - valB) * sign
   }
 
-  return String(valA).localeCompare(String(valB), undefined, { numeric: true, sensitivity: 'base' }) * sign
+  const strA = String(valA)
+  const strB = String(valB)
+  if (GRID_SORT_COLLATOR) {
+    return GRID_SORT_COLLATOR.compare(strA, strB) * sign
+  }
+  return strA.localeCompare(strB, undefined, { numeric: true, sensitivity: 'base' }) * sign
+}
+
+/**
+ * 2つの行の特定カラム値を比較する（空値は昇順・降順ともに末尾へ配置）
+ */
+export function compareGridRowValues(
+  rowA: GanttRow,
+  rowB: GanttRow,
+  column: GanttColumn,
+  direction: GridSortDirection,
+  wbsCodes?: Map<string, string>,
+  calendarOptions?: AutoScheduleOptions,
+): number {
+  const tasksA = rowA.tasks ?? []
+  const tasksB = rowB.tasks ?? []
+  const valA = getGridCellValue(column, rowA, tasksA, wbsCodes?.get(rowA.id), calendarOptions)
+  const valB = getGridCellValue(column, rowB, tasksB, wbsCodes?.get(rowB.id), calendarOptions)
+  const sign = direction === 'desc' ? -1 : 1
+  return comparePrecomputedGridValues(valA, valB, rowA, rowB, column, sign)
 }
 
 /**
@@ -1455,14 +1475,28 @@ export function sortGridRowsHierarchically(
 ): GanttRow[] {
   if (!rows || rows.length <= 1) return [...(rows ?? [])]
 
-  const rowIds = new Set(rows.map((r) => r.id))
+  const rowIds = new Set<string>()
   const originalIndex = new Map<string, number>()
-  rows.forEach((r, idx) => originalIndex.set(r.id, idx))
+  const sortValues = new Map<string, any>()
+  const wbsCodes = options?.wbsCodes
+  const calendarOptions = options?.calendarOptions
+
+  // シュワルツ変換: 全行のソートキー値をソート前に1回だけ計算する
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]
+    rowIds.add(row.id)
+    originalIndex.set(row.id, i)
+    sortValues.set(
+      row.id,
+      getGridCellValue(column, row, row.tasks ?? [], wbsCodes?.get(row.id), calendarOptions),
+    )
+  }
 
   const rootRows: GanttRow[] = []
   const childrenMap = new Map<string, GanttRow[]>()
 
-  for (const row of rows) {
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]
     if (row.parentId && rowIds.has(row.parentId)) {
       let siblings = childrenMap.get(row.parentId)
       if (!siblings) {
@@ -1475,15 +1509,17 @@ export function sortGridRowsHierarchically(
     }
   }
 
+  const sign = direction === 'desc' ? -1 : 1
   const sortSiblings = (siblings: GanttRow[]): GanttRow[] => {
+    if (siblings.length <= 1) return siblings
     return [...siblings].sort((a, b) => {
-      const cmp = compareGridRowValues(
+      const cmp = comparePrecomputedGridValues(
+        sortValues.get(a.id),
+        sortValues.get(b.id),
         a,
         b,
         column,
-        direction,
-        options?.wbsCodes,
-        options?.calendarOptions,
+        sign,
       )
       if (cmp !== 0) return cmp
       return (originalIndex.get(a.id) ?? 0) - (originalIndex.get(b.id) ?? 0)

@@ -43,6 +43,8 @@ import {
   isGridColumnPinned,
   partitionGridColumns,
   resolveGridCellRange,
+  type GridFooterSummary,
+  type ResolvedGridCellRange,
 } from '../core/grid.js'
 import {
   calculateTaskLanes,
@@ -61,9 +63,10 @@ import { repeat } from 'lit/directives/repeat.js'
 
 import './gantt-calendar.js'
 import './gantt-row.js'
+import type { PrecomputedRowLanes } from './gantt-row.js'
 import './gantt-minimap.js'
-import type { MinimapScrollEventDetail } from './gantt-minimap.js'
-import { ganttChartStyles, buildDynamicStyles } from './gantt-chart-styles.js'
+import type { GanttMinimapElement, MinimapScrollEventDetail } from './gantt-minimap.js'
+import { ganttChartStyles, buildThemeVariableStyle } from './gantt-chart-styles.js'
 import { PluginManager, type GanttPlugin } from '../core/plugin.js'
 import {
   ZoomController,
@@ -117,6 +120,7 @@ export class GanttChartElement extends LitElement {
   externalDraggingTask: GanttTask | null = null
 
   private static readonly EMPTY_STRING_ARRAY: string[] = []
+  private static readonly EMPTY_STRING_SET: ReadonlySet<string> = new Set()
   private static readonly VIRTUAL_X_CHUNK_PX = 250
 
   @state() public selectedRows = new Set<string>()
@@ -150,7 +154,8 @@ export class GanttChartElement extends LitElement {
     }
   }
   @state() private hoveredMilestoneId: string | null = null
-  @state() private cursorLineX: number | null = null
+  private cursorLineX: number | null = null
+  private _cursorLineEl: HTMLElement | null = null
   public get connectorDrag(): ConnectorDragState | null {
     return this._dependencyController?.connectorDrag ?? null
   }
@@ -363,6 +368,7 @@ export class GanttChartElement extends LitElement {
   public set currentGridColumns(val: GanttColumn[] | null) {
     if (this._gridController) {
       this._gridController.currentGridColumns = val
+      this._gridController.invalidateColumnsCache()
       this.requestUpdate()
     }
   }
@@ -393,6 +399,7 @@ export class GanttChartElement extends LitElement {
   public set currentSortState(val: GridSortState | null) {
     if (this._gridController) {
       this._gridController.currentSortState = val
+      this._treeController.invalidateCache()
       this._layoutCache = null
       this.requestUpdate()
     }
@@ -427,6 +434,7 @@ export class GanttChartElement extends LitElement {
   public set _userColumnOrder(val: string[] | null) {
     if (this._gridController) {
       this._gridController._userColumnOrder = val
+      this._gridController.invalidateColumnsCache()
     }
   }
 
@@ -457,12 +465,65 @@ export class GanttChartElement extends LitElement {
   }
 
   private _layoutCache: {
-    layouts: any[]
-    taskCoords: any
+    displayRowsRef: GanttRow[]
+    labelWidth: number
+    barHeight: number
+    barMargin: number
+    pxPerDay: number
+    pxPerMonth: number | undefined
+    startTime: number
+    layouts: Array<{ top: number; height: number; laneResult: PrecomputedRowLanes }>
+    taskCoords: Map<
+      string,
+      {
+        x: number
+        y: number
+        width: number
+        height: number
+        dependencies?: GanttDependency[]
+        isSummary?: boolean
+        isMilestone?: boolean
+      }
+    >
+    taskToRowId: Map<string, string>
     totalHeight: number
   } | null = null
+  private _wbsMetaCache: {
+    rowsRef: GanttRow[]
+    rowsLen: number
+    rowLevels: Map<string, number>
+    rowWbsCodes: Map<string, string>
+    rowsWithChildren: Set<string>
+  } | null = null
+  private _footerSummaryCache: {
+    rowsRef: GanttRow[]
+    rowsLen: number
+    calendarMode: any
+    isHoliday: any
+    nonWorkingDays: any
+    summary: GridFooterSummary
+  } | null = null
+  private _resolvedCellRangeCache: {
+    displayRowsRef: GanttRow[]
+    visibleColsRef: GanttColumn[]
+    selectedRangeRef: GridCellRange | null
+    result: ResolvedGridCellRange | null
+  } | null = null
+  private _criticalPathCache: {
+    enabled: boolean
+    displayRowsRef: GanttRow[]
+    taskIdSet: ReadonlySet<string>
+    taskIdArray: string[]
+  } = {
+    enabled: false,
+    displayRowsRef: [],
+    taskIdSet: GanttChartElement.EMPTY_STRING_SET,
+    taskIdArray: GanttChartElement.EMPTY_STRING_ARRAY,
+  }
+  private _cachedDraggingTaskIdsRef: string[] = GanttChartElement.EMPTY_STRING_ARRAY
+  private _cachedDraggingTaskIdSet: ReadonlySet<string> = GanttChartElement.EMPTY_STRING_SET
   private resizeObserver: ResizeObserver | null = null
-  private _cachedSelectedTaskIds: string[] = []
+  private _cachedSelectedTaskIds: string[] = GanttChartElement.EMPTY_STRING_ARRAY
   private _cachedSelectedTasksSize = -1
   private _cachedCurrentOption: GanttChartOption | null = null
   private _lastOptionRef: GanttChartOption | null = null
@@ -474,13 +535,127 @@ export class GanttChartElement extends LitElement {
   private _lastSemanticEqPxPerDay: number | null = null
   private _managedAriaLabel = false
   private _lastAutoExtendTime = 0
-  private _cachedCriticalPathArray: string[] = GanttChartElement.EMPTY_STRING_ARRAY
   private _scrollContainer: HTMLElement | null = null
+  private _minimapEl: GanttMinimapElement | null = null
   public get _collapsedRowIds(): Set<string> {
     return this._treeController.collapsedRowIds
   }
   public set _collapsedRowIds(val: Set<string>) {
     this._treeController.collapsedRowIds = val
+    this._treeController.invalidateCache()
+  }
+
+  private getWbsMetadata() {
+    const rows = this.rows
+    const cached = this._wbsMetaCache
+    if (cached && cached.rowsRef === rows && cached.rowsLen === rows.length) {
+      return cached
+    }
+    const rowLevels = computeRowLevels(rows)
+    const rowWbsCodes = computeRowWbsCodes(rows)
+    const rowsWithChildren = new Set<string>()
+    for (let i = 0; i < rows.length; i++) {
+      const pid = rows[i].parentId
+      if (pid) rowsWithChildren.add(pid)
+    }
+    const entry = {
+      rowsRef: rows,
+      rowsLen: rows.length,
+      rowLevels,
+      rowWbsCodes,
+      rowsWithChildren,
+    }
+    this._wbsMetaCache = entry
+    return entry
+  }
+
+  private getFooterSummary(): GridFooterSummary {
+    const rows = this.rows
+    const cal = this.option?.calendar
+    const cached = this._footerSummaryCache
+    if (
+      cached &&
+      cached.rowsRef === rows &&
+      cached.rowsLen === rows.length &&
+      cached.calendarMode === cal?.calendarMode &&
+      cached.isHoliday === cal?.isHoliday &&
+      cached.nonWorkingDays === cal?.nonWorkingDays
+    ) {
+      return cached.summary
+    }
+    const summary = calculateGridFooterSummary(rows, this.getAutoScheduleOptions())
+    this._footerSummaryCache = {
+      rowsRef: rows,
+      rowsLen: rows.length,
+      calendarMode: cal?.calendarMode,
+      isHoliday: cal?.isHoliday,
+      nonWorkingDays: cal?.nonWorkingDays,
+      summary,
+    }
+    return summary
+  }
+
+  private getResolvedCellRange(
+    displayRows: GanttRow[],
+    visibleGridCols: GanttColumn[],
+  ): ResolvedGridCellRange | null {
+    const range = this.selectedCellRange
+    if (!range) return null
+    const cached = this._resolvedCellRangeCache
+    if (
+      cached &&
+      cached.displayRowsRef === displayRows &&
+      cached.visibleColsRef === visibleGridCols &&
+      cached.selectedRangeRef === range
+    ) {
+      return cached.result
+    }
+    const result = resolveGridCellRange(displayRows, visibleGridCols, range)
+    this._resolvedCellRangeCache = {
+      displayRowsRef: displayRows,
+      visibleColsRef: visibleGridCols,
+      selectedRangeRef: range,
+      result,
+    }
+    return result
+  }
+
+  private getCriticalPathState(displayRows: GanttRow[]) {
+    const enabled = this.option?.dependency?.showCriticalPath === true
+    const cached = this._criticalPathCache
+    if (cached.enabled === enabled && (!enabled || cached.displayRowsRef === displayRows)) {
+      return cached
+    }
+    if (!enabled) {
+      this._criticalPathCache = {
+        enabled: false,
+        displayRowsRef: displayRows,
+        taskIdSet: GanttChartElement.EMPTY_STRING_SET,
+        taskIdArray: GanttChartElement.EMPTY_STRING_ARRAY,
+      }
+      return this._criticalPathCache
+    }
+    const taskIdSet = computeCriticalPath(displayRows)
+    const taskIdArray = taskIdSet.size > 0 ? [...taskIdSet] : GanttChartElement.EMPTY_STRING_ARRAY
+    this._criticalPathCache = {
+      enabled: true,
+      displayRowsRef: displayRows,
+      taskIdSet,
+      taskIdArray,
+    }
+    return this._criticalPathCache
+  }
+
+  private getDraggingTaskIdSet(draggingTaskIds: string[]): ReadonlySet<string> {
+    if (draggingTaskIds.length === 0) {
+      return GanttChartElement.EMPTY_STRING_SET
+    }
+    if (this._cachedDraggingTaskIdsRef === draggingTaskIds) {
+      return this._cachedDraggingTaskIdSet
+    }
+    this._cachedDraggingTaskIdsRef = draggingTaskIds
+    this._cachedDraggingTaskIdSet = new Set(draggingTaskIds)
+    return this._cachedDraggingTaskIdSet
   }
 
   public invalidateLayoutCache(): void {
@@ -652,6 +827,8 @@ export class GanttChartElement extends LitElement {
     this.removeEventListener('wheel', this.handleWheel)
     this._scrollContainer?.removeEventListener('wheel', this.handleWheel)
     this._scrollContainer = null
+    this._minimapEl = null
+    this._cursorLineEl = null
   }
 
   private _handlePointerDownFocus = (e: PointerEvent) => {
@@ -666,7 +843,8 @@ export class GanttChartElement extends LitElement {
 
   private _handleGlobalDragEnd = () => {
     this._rowReorderController.handleRowDragEnd()
-    const container = this.shadowRoot?.querySelector('.scroll-container') as HTMLElement
+    const container =
+      this._scrollContainer ?? (this.shadowRoot?.querySelector('.scroll-container') as HTMLElement | null)
     if (container) {
       container.classList.remove('drag-active-valid', 'drag-active-invalid')
     }
@@ -742,42 +920,39 @@ export class GanttChartElement extends LitElement {
 
     // selectedTasksが変化した時だけ配列を再生成する（参照が毎回変わると全行が再レンダリングされるため）
     if (changedProperties.has('selectedTasks') || this._cachedSelectedTasksSize !== this.selectedTasks.size) {
-      this._cachedSelectedTaskIds = [...this.selectedTasks]
+      this._cachedSelectedTaskIds =
+        this.selectedTasks.size > 0 ? [...this.selectedTasks] : GanttChartElement.EMPTY_STRING_ARRAY
       this._cachedSelectedTasksSize = this.selectedTasks.size
     }
 
-    if (
-      changedProperties.has('rows') ||
-      changedProperties.has('option')
-    ) {
-      if (this.option?.dependency?.showCriticalPath === true) {
-        this._cachedCriticalPathArray = [...computeCriticalPath(this.displayRows)]
-      } else {
-        this._cachedCriticalPathArray = GanttChartElement.EMPTY_STRING_ARRAY
-      }
+    if (changedProperties.has('rows') || changedProperties.has('option')) {
+      this.getCriticalPathState(this.displayRows)
     }
     this.syncHorizontalVirtualRange(this.currentScrollLeft)
     this.syncHostAriaAttributes()
   }
 
+  private setAttributeIfChanged(name: string, value: string): void {
+    if (this.getAttribute(name) !== value) {
+      this.setAttribute(name, value)
+    }
+  }
+
   private syncHostAriaAttributes(): void {
     const isTreeEnabled = this.option?.tree?.enabled !== false
-    this.setAttribute('role', isTreeEnabled ? 'treegrid' : 'grid')
-    this.setAttribute('aria-multiselectable', 'true')
+    this.setAttributeIfChanged('role', isTreeEnabled ? 'treegrid' : 'grid')
+    this.setAttributeIfChanged('aria-multiselectable', 'true')
 
     const locale = this.option?.locale ?? jaLocale
     const defaultLabel = locale.aria?.chartLabel ?? 'Gantt Chart'
     if (!this.hasAttribute('aria-label') || this._managedAriaLabel) {
-      this.setAttribute('aria-label', defaultLabel)
+      this.setAttributeIfChanged('aria-label', defaultLabel)
       this._managedAriaLabel = true
     }
 
-    const effectiveCols = this.effectiveGridColumns
-    const visibleGridColsCount = effectiveCols
-      ? effectiveCols.filter((c) => c.visible !== false).length
-      : 0
-    this.setAttribute('aria-rowcount', String(this.displayRows.length + 1))
-    this.setAttribute('aria-colcount', String(Math.max(1, visibleGridColsCount) + 1))
+    const visibleGridColsCount = this._gridController.visibleGridColumns.length
+    this.setAttributeIfChanged('aria-rowcount', String(this.displayRows.length + 1))
+    this.setAttributeIfChanged('aria-colcount', String(Math.max(1, visibleGridColsCount) + 1))
   }
 
   protected updated(changedProperties: PropertyValues): void {
@@ -875,33 +1050,67 @@ export class GanttChartElement extends LitElement {
     }
   }
 
+  private static findRowIndexAtY(
+    rowLayouts: Array<{ top: number; height: number }>,
+    y: number,
+  ): number {
+    let lo = 0
+    let hi = rowLayouts.length - 1
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1
+      const layout = rowLayouts[mid]
+      if (y < layout.top) {
+        hi = mid - 1
+      } else if (y >= layout.top + layout.height) {
+        lo = mid + 1
+      } else {
+        return mid
+      }
+    }
+    return -1
+  }
+
   private computeVisibleRowIndices(rowLayouts: Array<{ top: number; height: number }>, scrollTop: number): {
     startIndex: number
     endIndex: number
   } {
-    const rowCount = this.displayRows.length
+    const rowCount = rowLayouts.length
     if (rowCount === 0) return { startIndex: 0, endIndex: -1 }
     if (this.isExporting) return { startIndex: 0, endIndex: rowCount - 1 }
 
     const buffer = 5
-    let startIndex = 0
-    let endIndex = rowCount - 1
-    for (let i = 0; i < rowLayouts.length; i++) {
-      if (rowLayouts[i].top + rowLayouts[i].height > scrollTop) {
-        startIndex = Math.max(0, i - buffer)
-        break
+    // top + height > scrollTop となる最初のインデックスを二分探索
+    let lo = 0
+    let hi = rowCount
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (rowLayouts[mid].top + rowLayouts[mid].height <= scrollTop) {
+        lo = mid + 1
+      } else {
+        hi = mid
       }
     }
-    for (let i = startIndex; i < rowLayouts.length; i++) {
-      if (rowLayouts[i].top > scrollTop + this.viewportHeight) {
-        endIndex = Math.min(rowCount - 1, i + buffer)
-        break
+    const firstVisible = lo < rowCount ? lo : 0
+    const startIndex = Math.max(0, firstVisible - buffer)
+
+    // top > scrollTop + viewportHeight となる最初のインデックスを二分探索
+    const viewBottom = scrollTop + this.viewportHeight
+    lo = startIndex
+    hi = rowCount
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (rowLayouts[mid].top <= viewBottom) {
+        lo = mid + 1
+      } else {
+        hi = mid
       }
     }
+    const endIndex = lo < rowCount ? Math.min(rowCount - 1, lo + buffer) : rowCount - 1
     return { startIndex, endIndex }
   }
 
   private emitViewportChange(): void {
+    if (!this._pluginManager.hasViewportChangeHooks()) return
     const { layouts } = this.calculateLayout()
     const { startIndex, endIndex } = this.computeVisibleRowIndices(layouts, this.currentScrollTop)
     const timelineViewportW = Math.max(0, this.viewportWidth - this.currentRowHeaderWidth)
@@ -1042,6 +1251,16 @@ export class GanttChartElement extends LitElement {
     )
   }
 
+  private syncMinimapScroll(scrollLeft: number, scrollTop: number): void {
+    if (this.option?.minimap?.enabled !== true) return
+    let minimap = this._minimapEl
+    if (!minimap || !minimap.isConnected) {
+      minimap = this.shadowRoot?.querySelector('gantt-minimap') as GanttMinimapElement | null
+      this._minimapEl = minimap
+    }
+    minimap?.syncScrollPosition(scrollLeft, scrollTop)
+  }
+
   private handleScroll = (e: Event) => {
     const target = e.target as HTMLElement
     this.currentScrollLeft = target.scrollLeft
@@ -1050,14 +1269,18 @@ export class GanttChartElement extends LitElement {
     this.updateScrollTop(target.scrollTop)
     this._tooltipController.hideTooltip()
     this._taskDragController.syncConstraintGuideDOM()
-    if (this.option?.minimap?.enabled === true || this._pluginManager.hasOverlayRenderers()) {
+    if (this.option?.minimap?.enabled === true) {
+      this.syncMinimapScroll(target.scrollLeft, target.scrollTop)
+    }
+    if (this._pluginManager.hasOverlayRenderers()) {
       this.requestUpdate()
     }
     this.emitViewportChange()
   }
 
   private handleMinimapScroll = (e: CustomEvent<MinimapScrollEventDetail>) => {
-    const container = this.shadowRoot?.querySelector('.scroll-container') as HTMLElement | null
+    const container =
+      this._scrollContainer ?? (this.shadowRoot?.querySelector('.scroll-container') as HTMLElement | null)
     if (container) {
       container.scrollLeft = e.detail.scrollLeft
       container.scrollTop = e.detail.scrollTop
@@ -1066,7 +1289,10 @@ export class GanttChartElement extends LitElement {
       this.virtualScrollTop = e.detail.scrollTop
       this.syncHorizontalVirtualRange(e.detail.scrollLeft)
       this._taskDragController.syncConstraintGuideDOM()
-      if (this.option?.minimap?.enabled === true || this._pluginManager.hasOverlayRenderers()) {
+      if (this.option?.minimap?.enabled === true) {
+        this.syncMinimapScroll(e.detail.scrollLeft, e.detail.scrollTop)
+      }
+      if (this._pluginManager.hasOverlayRenderers()) {
         this.requestUpdate()
       }
       this.emitViewportChange()
@@ -1077,9 +1303,29 @@ export class GanttChartElement extends LitElement {
     this.virtualScrollTop = scrollTop
   }, 100)
 
+  private syncCursorLineDOM(): void {
+    let el = this._cursorLineEl
+    if (!el || !el.isConnected) {
+      el = this.shadowRoot?.querySelector('.cursor-line') as HTMLElement | null
+      this._cursorLineEl = el
+    }
+    if (!el) return
+    if (this.cursorLineX === null) {
+      if (el.style.display !== 'none') {
+        el.style.display = 'none'
+      }
+    } else {
+      if (el.style.display !== 'block') {
+        el.style.display = 'block'
+      }
+      el.style.left = `${this.cursorLineX}px`
+    }
+  }
+
   private handleContainerMouseMove = (e: MouseEvent) => {
-    if (!this.option.calendar.showCursorLine) return
-    const container = this.shadowRoot?.querySelector('.scroll-container') as HTMLElement
+    if (!this.option?.calendar?.showCursorLine) return
+    const container =
+      this._scrollContainer ?? (this.shadowRoot?.querySelector('.scroll-container') as HTMLElement | null)
     if (!container) return
     const rect = container.getBoundingClientRect()
     // スクロール位置を加味したコンテンツ内X座標
@@ -1087,14 +1333,23 @@ export class GanttChartElement extends LitElement {
     const labelWidth = this.currentRowHeaderWidth
     // 行ヘッダー領域では非表示
     if (x < labelWidth) {
-      this.cursorLineX = null
+      if (this.cursorLineX !== null) {
+        this.cursorLineX = null
+        this.syncCursorLineDOM()
+      }
       return
     }
-    this.cursorLineX = x
+    if (this.cursorLineX !== x) {
+      this.cursorLineX = x
+      this.syncCursorLineDOM()
+    }
   }
 
   private handleContainerMouseLeave = () => {
-    this.cursorLineX = null
+    if (this.cursorLineX !== null) {
+      this.cursorLineX = null
+      this.syncCursorLineDOM()
+    }
   }
 
   public getDateX(date: Date): number {
@@ -1107,12 +1362,32 @@ export class GanttChartElement extends LitElement {
   }
 
   public calculateLayout() {
-    if (this._layoutCache) {
-      return this._layoutCache
+    const displayRows = this.displayRows
+    const labelWidth = this.currentRowHeaderWidth
+    const barHeight = this.effectiveBarHeight
+    const barMargin = this.option.bar?.margin ?? DEFAULT_BAR_MARGIN
+    const pxPerDay = this.effectivePxPerDay
+    const pxPerMonth = this.effectivePxPerMonth
+    const startTime = this.option.calendar.start.getTime()
+
+    const cached = this._layoutCache
+    if (
+      cached &&
+      cached.displayRowsRef === displayRows &&
+      cached.labelWidth === labelWidth &&
+      cached.barHeight === barHeight &&
+      cached.barMargin === barMargin &&
+      cached.pxPerDay === pxPerDay &&
+      cached.pxPerMonth === pxPerMonth &&
+      cached.startTime === startTime
+    ) {
+      return cached
     }
 
     let top = 0
-    const labelWidth = this.currentRowHeaderWidth
+    const diamondSize = Math.max(12, Math.round(barHeight * 0.72))
+    const laneStride = barHeight + barMargin
+    const calStart = this.option.calendar.start
     const taskCoords = new Map<
       string,
       {
@@ -1125,20 +1400,23 @@ export class GanttChartElement extends LitElement {
         isMilestone?: boolean
       }
     >()
+    const taskToRowId = new Map<string, string>()
 
-    const layouts = this.displayRows.map((row) => {
+    const layouts: Array<{ top: number; height: number; laneResult: PrecomputedRowLanes }> = new Array(
+      displayRows.length,
+    )
+    for (let i = 0; i < displayRows.length; i++) {
+      const row = displayRows[i]
       const { tasksWithLanes, laneCount } = calculateTaskLanes(row.tasks)
-      const barHeight = this.effectiveBarHeight
-      const barMargin = this.option.bar?.margin ?? DEFAULT_BAR_MARGIN
 
-      tasksWithLanes.forEach((task: any) => {
+      for (let j = 0; j < tasksWithLanes.length; j++) {
+        const task = tasksWithLanes[j]
         const isMilestone = task.type === 'milestone'
-        const rawX = this.getDateX(task.start) + labelWidth
-        const endX = this.getDateX(task.end) + labelWidth
-        const diamondSize = Math.max(12, Math.round(barHeight * 0.72))
+        const rawX = dateToX(task.start, calStart, pxPerDay, pxPerMonth) + labelWidth
+        const endX = dateToX(task.end, calStart, pxPerDay, pxPerMonth) + labelWidth
         const x = isMilestone ? rawX - diamondSize / 2 : rawX
         const width = isMilestone ? diamondSize : endX - rawX
-        const y = top + task.lane * (barHeight + barMargin) + barMargin
+        const y = top + task.lane * laneStride + barMargin
         taskCoords.set(task.id, {
           x,
           y,
@@ -1148,15 +1426,35 @@ export class GanttChartElement extends LitElement {
           isSummary: task.type === 'summary',
           isMilestone,
         })
-      })
+        taskToRowId.set(task.id, row.id)
+      }
 
-      const height = laneCount * (barHeight + barMargin) + barMargin
-      const layout = { top, height }
+      const height = laneCount * laneStride + barMargin
+      layouts[i] = {
+        top,
+        height,
+        laneResult: {
+          tasksRef: row.tasks,
+          tasksWithLanes,
+          laneCount,
+        },
+      }
       top += height
-      return layout
-    })
+    }
 
-    const result = { layouts, taskCoords, totalHeight: top }
+    const result = {
+      displayRowsRef: displayRows,
+      labelWidth,
+      barHeight,
+      barMargin,
+      pxPerDay,
+      pxPerMonth,
+      startTime,
+      layouts,
+      taskCoords,
+      taskToRowId,
+      totalHeight: top,
+    }
     this._layoutCache = result
     return result
   }
@@ -1369,7 +1667,8 @@ export class GanttChartElement extends LitElement {
 
     e.preventDefault()
 
-    const container = this.shadowRoot?.querySelector('.scroll-container') as HTMLElement
+    const container =
+      this._scrollContainer ?? (this.shadowRoot?.querySelector('.scroll-container') as HTMLElement | null)
     if (!container) return
 
     const rect = container.getBoundingClientRect()
@@ -1379,15 +1678,8 @@ export class GanttChartElement extends LitElement {
     const yInRows = e.clientY - rect.top + scrollTop - this.calendarHeight
 
     const { layouts } = this.calculateLayout()
-    let targetRowId: string | undefined
-
-    for (let i = 0; i < layouts.length; i++) {
-      const layout = layouts[i]
-      if (yInRows >= layout.top && yInRows < layout.top + layout.height) {
-        targetRowId = this.displayRows[i].id
-        break
-      }
-    }
+    const hitIdx = GanttChartElement.findRowIndexAtY(layouts, yInRows)
+    const targetRowId = hitIdx !== -1 ? this.displayRows[hitIdx].id : undefined
 
     if (targetRowId) {
       // X座標 -> 日時
@@ -1417,7 +1709,8 @@ export class GanttChartElement extends LitElement {
    * コンポーネント外部から呼び出すための公開メソッド。
    */
   public hitTest(clientX: number, clientY: number): { rowId: string; date: Date } | null {
-    const container = this.shadowRoot?.querySelector('.scroll-container') as HTMLElement
+    const container =
+      this._scrollContainer ?? (this.shadowRoot?.querySelector('.scroll-container') as HTMLElement | null)
     if (!container) return null
 
     const rect = container.getBoundingClientRect()
@@ -1427,15 +1720,8 @@ export class GanttChartElement extends LitElement {
     const yInRows = clientY - rect.top + scrollTop - this.calendarHeight
 
     const { layouts } = this.calculateLayout()
-    let targetRowId: string | undefined
-
-    for (let i = 0; i < layouts.length; i++) {
-      const layout = layouts[i]
-      if (yInRows >= layout.top && yInRows < layout.top + layout.height) {
-        targetRowId = this.displayRows[i].id
-        break
-      }
-    }
+    const hitIdx = GanttChartElement.findRowIndexAtY(layouts, yInRows)
+    const targetRowId = hitIdx !== -1 ? this.displayRows[hitIdx].id : undefined
 
     if (!targetRowId) return null
 
@@ -2101,7 +2387,8 @@ export class GanttChartElement extends LitElement {
     const coords = taskCoords.get(taskId)
     if (!coords) return
 
-    const container = this.shadowRoot?.querySelector('.scroll-container') as HTMLElement
+    const container =
+      this._scrollContainer ?? (this.shadowRoot?.querySelector('.scroll-container') as HTMLElement | null)
     if (!container) return
 
     const labelWidth = this.currentRowHeaderWidth
@@ -2156,9 +2443,18 @@ export class GanttChartElement extends LitElement {
   ) {
     const isMonthMode = this.option.calendar.pxPerMonth !== undefined
     const isTimeMode = !!this.option.calendar.showTime
-    const { pinnedColumns, scrollableColumns, scrollableWidth } = partitionGridColumns(visibleColumns)
-    const totalGridWidth = visibleColumns.reduce((sum, c) => sum + (c.width ?? 100), 0)
-    const footerSummary = calculateGridFooterSummary(this.rows, this.getAutoScheduleOptions())
+    const gridColLayout = this._gridController.gridColumnLayout
+    const pinnedColumns = gridColLayout ? gridColLayout.pinnedColumns : partitionGridColumns(visibleColumns).pinnedColumns
+    const scrollableColumns = gridColLayout
+      ? gridColLayout.scrollableColumns
+      : partitionGridColumns(visibleColumns).scrollableColumns
+    const scrollableWidth = gridColLayout
+      ? gridColLayout.scrollableWidth
+      : partitionGridColumns(visibleColumns).scrollableWidth
+    const totalGridWidth = gridColLayout
+      ? gridColLayout.totalWidth
+      : visibleColumns.reduce((sum, c) => sum + (c.width ?? 100), 0)
+    const footerSummary = this.getFooterSummary()
     const cellPadding = this.option.grid?.cellPadding ?? 6
     const showBorder = this.option.grid?.showBorders !== false
     const timelineWidth = (() => {
@@ -2502,16 +2798,13 @@ export class GanttChartElement extends LitElement {
       return html``
     }
     const colors = getThemeColors(this.theme, this.option.customTheme)
-
-    const { layouts: rowLayouts, taskCoords, totalHeight } = this.calculateLayout()
+    const displayRows = this.displayRows
+    const { layouts: rowLayouts, taskCoords, taskToRowId, totalHeight } = this.calculateLayout()
     const labelWidth = this.currentRowHeaderWidth
-    const effectiveCols = this.effectiveGridColumns
-    const visibleGridCols = effectiveCols ? effectiveCols.filter((c) => c.visible !== false) : []
-    const resolvedCellRange = resolveGridCellRange(
-      this.displayRows,
-      visibleGridCols,
-      this.selectedCellRange,
-    )
+    const gridColumnLayout = this._gridController.gridColumnLayout
+    const effectiveCols = gridColumnLayout ? gridColumnLayout.columns : undefined
+    const visibleGridCols = gridColumnLayout ? gridColumnLayout.visibleColumns : []
+    const resolvedCellRange = this.getResolvedCellRange(displayRows, visibleGridCols)
     const showGridFooter = Boolean(
       effectiveCols && visibleGridCols.length > 0 && this.option.grid?.showFooter === true,
     )
@@ -2563,32 +2856,43 @@ export class GanttChartElement extends LitElement {
     }
     const currentOption = this._cachedCurrentOption!
 
-    const buffer = 5
-    let startIndex = 0
-    let endIndex = this.displayRows.length - 1
+    const { startIndex, endIndex } = this.computeVisibleRowIndices(rowLayouts, this.virtualScrollTop)
 
-    if (!this.isExporting) {
-      for (let i = 0; i < rowLayouts.length; i++) {
-        if (rowLayouts[i].top + rowLayouts[i].height > this.virtualScrollTop) {
-          startIndex = Math.max(0, i - buffer)
-          break
-        }
-      }
+    const visibleRows = displayRows.slice(startIndex, endIndex + 1)
+    const { rowLevels, rowWbsCodes, rowsWithChildren } = this.getWbsMetadata()
+    const criticalPathState = this.getCriticalPathState(displayRows)
+    const draggingTask = this.draggingTask
+    const draggingTaskIds = this.draggingTaskIds
+    const draggingTaskIdSet = this.getDraggingTaskIdSet(draggingTaskIds)
+    const focusedTaskId = this.focusedTaskId
+    const focusedTaskRowId = focusedTaskId ? taskToRowId.get(focusedTaskId) : undefined
+    const draggingTaskRowId = draggingTask ? taskToRowId.get(draggingTask.id) : undefined
+    const isMultiDragSameRow =
+      this.multiDragSameRow || (this.selectedTasks.size >= 2 && this.isMultiDragSameRow())
 
-      for (let i = startIndex; i < rowLayouts.length; i++) {
-        if (rowLayouts[i].top > this.virtualScrollTop + this.viewportHeight) {
-          endIndex = Math.min(this.displayRows.length - 1, i + buffer)
-          break
-        }
+    let selectedTaskRowIds: Set<string> | null = null
+    if (this.selectedTasks.size > 0) {
+      selectedTaskRowIds = new Set<string>()
+      for (const id of this.selectedTasks) {
+        const rid = taskToRowId.get(id)
+        if (rid) selectedTaskRowIds.add(rid)
       }
     }
-
-    const visibleRows = this.displayRows.slice(startIndex, endIndex + 1)
-    const rowLevels = computeRowLevels(this.rows)
-    const rowWbsCodes = computeRowWbsCodes(this.rows)
-    const rowsWithChildren = new Set<string>()
-    for (const r of this.rows) {
-      if (r.parentId) rowsWithChildren.add(r.parentId)
+    let draggingTaskRowIds: Set<string> | null = null
+    if (draggingTaskIds.length > 0) {
+      draggingTaskRowIds = new Set<string>()
+      for (let i = 0; i < draggingTaskIds.length; i++) {
+        const rid = taskToRowId.get(draggingTaskIds[i])
+        if (rid) draggingTaskRowIds.add(rid)
+      }
+    }
+    let criticalPathRowIds: Set<string> | null = null
+    if (criticalPathState.taskIdSet.size > 0) {
+      criticalPathRowIds = new Set<string>()
+      for (const id of criticalPathState.taskIdSet) {
+        const rid = taskToRowId.get(id)
+        if (rid) criticalPathRowIds.add(rid)
+      }
     }
     const paddingTop = this.isExporting ? 0 : (rowLayouts[startIndex] ? rowLayouts[startIndex].top : 0)
     const lastVisibleRowLayout = rowLayouts[endIndex]
@@ -2612,11 +2916,11 @@ export class GanttChartElement extends LitElement {
     })
 
     const hasPluginOverlays = this._pluginManager.hasOverlayRenderers()
-    const overlayRenderContext: GanttOverlayRenderContext<GanttChartElement> | null = hasPluginOverlays
+        const overlayRenderContext: GanttOverlayRenderContext<GanttChartElement> | null = hasPluginOverlays
       ? {
           chart: this,
           rows: this.rows,
-          displayRows: this.displayRows,
+          displayRows,
           option: currentOption,
           theme: this.theme,
           calendarHeight: this.calendarHeight,
@@ -2645,16 +2949,16 @@ export class GanttChartElement extends LitElement {
 
     const safeSummaryBarColor = sanitizeCssValue(this.option?.tree?.summaryColor, '')
     const safeSummaryProgressColor = sanitizeCssValue(this.option?.progress?.summaryColor, '')
+    const themeVarCss = buildThemeVariableStyle(
+      this.theme,
+      this.option.customTheme,
+      safeSummaryBarColor,
+      safeSummaryProgressColor,
+      this.effectiveFontScale,
+    )
 
     return html`
-      <style>${buildDynamicStyles(this.theme, this.option.customTheme)}
-        :host {
-          --critical-path-color: ${colors.criticalPath ?? 'rgba(220, 38, 38, 0.85)'};
-          ${safeSummaryBarColor ? `--moguchart-summary-bar-color: ${safeSummaryBarColor};` : ''}
-          ${safeSummaryProgressColor ? `--moguchart-summary-progress-color: ${safeSummaryProgressColor};` : ''}
-          ${this.effectiveFontScale !== undefined ? `--moguchart-font-scale: ${this.effectiveFontScale};` : ''}
-        }
-      </style>
+      <style>${themeVarCss}</style>
       ${this.isExporting ? html`<style>:host { overflow: visible !important; height: ${this.calendarHeight + totalHeight + footerHeight + 2}px !important; width: max-content !important; min-width: auto !important; border-radius: 0 !important; border: none !important; } * { box-shadow: none !important; }</style>` : ''}
       <div
         class="scroll-container"
@@ -2712,7 +3016,7 @@ export class GanttChartElement extends LitElement {
           .calendarWeekContent="${this.option.customRendering?.calendarWeekContent}"
           .calendarHourContent="${this.option.customRendering?.calendarHourContent}"
           .gridScrollLeft="${this.currentGridScrollLeft}"
-          .gridColumns="${this.effectiveGridColumns}"
+          .gridColumns="${effectiveCols}"
           .sortState="${this.currentSortState}"
           @column-resize="${this.handleColumnResize}"
           @column-drag-over="${this.handleColumnDragOver}"
@@ -2725,7 +3029,7 @@ export class GanttChartElement extends LitElement {
 
         ${renderDependencySvg({
           taskCoords,
-          displayRows: this.displayRows,
+          displayRows,
           option: this.option,
           effectiveBarHeight: this.effectiveBarHeight,
           selectedDependency: this.selectedDependency,
@@ -2735,6 +3039,12 @@ export class GanttChartElement extends LitElement {
           totalHeight,
           labelWidth,
           colors,
+          criticalPathTaskIds: criticalPathState.taskIdSet,
+          visibleStartX: effectiveVisibleStartX,
+          visibleEndX: effectiveVisibleEndX,
+          visibleStartY: this.virtualScrollTop,
+          visibleEndY: this.virtualScrollTop + this.viewportHeight,
+          isExporting: this.isExporting,
           getDateX: (d) => this.getDateX(d),
           onDependencyLineClick: (e, tId, sId) => this.handleDependencyLineClick(e, tId, sId),
           onDependencyDelete: (sId, tId, e) => this.triggerDependencyDelete(sId, tId, e),
@@ -2820,13 +3130,14 @@ export class GanttChartElement extends LitElement {
               </div>
             `
           : ''}
-        ${this.option.calendar.showCursorLine && this.cursorLineX !== null
+        ${!this.isExporting && this.option.calendar.showCursorLine
         ? html`
               <div
                 class="cursor-line"
                 style="
-                  left: ${this.cursorLineX}px;
-                  height: ${this.calendarHeight + (this.isExporting ? totalHeight : (totalHeight || this.viewportHeight))}px;
+                  display: ${this.cursorLineX !== null ? 'block' : 'none'};
+                  left: ${this.cursorLineX ?? 0}px;
+                  height: ${this.calendarHeight + (totalHeight || this.viewportHeight)}px;
                   background-color: ${this.option.calendar.cursorLineColor ?? colors.currentTimeLine};
                 "
               ></div>
@@ -2840,39 +3151,53 @@ export class GanttChartElement extends LitElement {
           (row) => row.id,
           (row, index) => {
             const originalIndex = startIndex + index
+            const rowId = row.id
+            const hasSelectedTask = selectedTaskRowIds !== null && selectedTaskRowIds.has(rowId)
+            const hasDraggingTask = draggingTaskRowIds !== null && draggingTaskRowIds.has(rowId)
+            const hasCriticalTask = criticalPathRowIds !== null && criticalPathRowIds.has(rowId)
+            const rowDraggingTask = draggingTaskRowId === rowId ? draggingTask : null
+            const rowFocusedTaskId = focusedTaskRowId === rowId ? focusedTaskId : null
+            const rowResolvedCellRange =
+              resolvedCellRange && resolvedCellRange.rowIdSet.has(rowId) ? resolvedCellRange : null
+            const rowLaneResult = rowLayouts[originalIndex]?.laneResult ?? null
             return html`
               <gantt-row
                 .row="${row}"
                 .rowIndex="${originalIndex + 1}"
                 .option="${currentOption}"
-                .level="${rowLevels.get(row.id) ?? 0}"
-                .hasChildren="${rowsWithChildren.has(row.id)}"
-                .wbsCode="${rowWbsCodes.get(row.id) ?? ''}"
-                .isSelected="${this.selectedRows.has(row.id)}"
+                .level="${rowLevels.get(rowId) ?? 0}"
+                .hasChildren="${rowsWithChildren.has(rowId)}"
+                .wbsCode="${rowWbsCodes.get(rowId) ?? ''}"
+                .isSelected="${this.selectedRows.has(rowId)}"
                 .isDragTarget="${this.dragTargetRowIndex === originalIndex ||
-              (this.dragOverRowId === row.id && this.dragOverPosition === null)}"
-                .draggingTask="${this.draggingTask}"
-                .draggingTaskIds="${this.draggingTaskIds}"
-                .multiDragDx="${this.multiDragDx}"
-                .multiDragDy="${this.multiDragDy}"
-                .multiDragSameRow="${this.multiDragSameRow || (this.selectedTasks.size >= 2 && this.isMultiDragSameRow())}"
+              (this.dragOverRowId === rowId && this.dragOverPosition === null)}"
+                .draggingTask="${rowDraggingTask}"
+                .draggingTaskIds="${hasDraggingTask ? draggingTaskIds : GanttChartElement.EMPTY_STRING_ARRAY}"
+                .draggingTaskIdSet="${hasDraggingTask ? draggingTaskIdSet : GanttChartElement.EMPTY_STRING_SET}"
+                .multiDragDx="${hasDraggingTask ? this.multiDragDx : 0}"
+                .multiDragDy="${hasDraggingTask ? this.multiDragDy : 0}"
+                .multiDragSameRow="${(hasSelectedTask || hasDraggingTask) && isMultiDragSameRow}"
                 .theme="${this.theme}"
-                .dropPosition="${this.dragOverRowId === row.id ? this.dragOverPosition : null}"
-                .externalDragTask="${this.dragPreview?.rowId === row.id
+                .dropPosition="${this.dragOverRowId === rowId ? this.dragOverPosition : null}"
+                .externalDragTask="${this.dragPreview?.rowId === rowId
               ? this.dragPreview
-              : this._taskCreateController.createPreview?.rowId === row.id
+              : this._taskCreateController.createPreview?.rowId === rowId
                 ? this._taskCreateController.createPreview
                 : null}"
-                .selectedTaskIds="${this._cachedSelectedTaskIds}"
-                .focusedTaskId="${this.focusedTaskId}"
+                .selectedTaskIds="${hasSelectedTask ? this._cachedSelectedTaskIds : GanttChartElement.EMPTY_STRING_ARRAY}"
+                .selectedTaskIdSet="${hasSelectedTask ? this.selectedTasks : GanttChartElement.EMPTY_STRING_SET}"
+                .focusedTaskId="${rowFocusedTaskId}"
                 .isExporting="${this.isExporting}"
                 .visibleStartX="${effectiveVisibleStartX}"
                 .visibleEndX="${effectiveVisibleEndX}"
-                .criticalPathTaskIds="${this._cachedCriticalPathArray}"
+                .criticalPathTaskIds="${hasCriticalTask ? criticalPathState.taskIdArray : GanttChartElement.EMPTY_STRING_ARRAY}"
+                .criticalPathTaskIdSet="${hasCriticalTask ? criticalPathState.taskIdSet : GanttChartElement.EMPTY_STRING_SET}"
+                .precomputedLaneResult="${rowLaneResult}"
                 .gridScrollLeft="${this.currentGridScrollLeft}"
-                .gridColumns="${this.effectiveGridColumns}"
+                .gridColumns="${effectiveCols}"
+                .gridColumnLayout="${gridColumnLayout}"
                 .columnDropTarget="${this.columnDropTarget}"
-                .resolvedCellRange="${resolvedCellRange}"
+                .resolvedCellRange="${rowResolvedCellRange}"
                 @task-update="${this.handleTaskUpdate}"
                 @row-clicked="${this.handleRowClicked}"
                 @row-header-contextmenu="${this.handleRowContextMenu}"
@@ -2923,18 +3248,19 @@ export class GanttChartElement extends LitElement {
       ${!this.isExporting && this.option.minimap?.enabled === true
         ? html`
             <gantt-minimap
-              .rows="${this.displayRows}"
+              .rows="${displayRows}"
               .option="${currentOption}"
               .theme="${this.theme}"
               .scrollLeft="${this.currentScrollLeft}"
               .scrollTop="${this.currentScrollTop}"
               .viewportWidth="${Math.max(0, this.viewportWidth - labelWidth)}"
               .viewportHeight="${this.viewportHeight}"
-              .contentWidth="${this.getDateX(this.option.calendar.end)}"
+              .contentWidth="${contentWidth}"
               .contentHeight="${totalHeight + this.calendarHeight}"
               .calendarHeight="${this.calendarHeight}"
               .rowHeaderWidth="${0}"
               .currentTime="${this.currentTime}"
+              .precomputedLayouts="${rowLayouts}"
               @minimap-scroll="${this.handleMinimapScroll}"
             ></gantt-minimap>
           `

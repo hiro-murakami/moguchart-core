@@ -15,13 +15,128 @@ import {
   type GanttFilterResult,
 } from '../../core/filter.js'
 import {
-  computeChildRowIds,
   computeRowWbsCodes,
-  computeSummaryTask,
   computeVisibleTreeRows,
 } from '../../core/wbs.js'
 import { sortGridRowsHierarchically } from '../../core/grid.js'
 import type { AutoScheduleOptions } from '../../core/auto-schedule.js'
+
+interface SubtreeSummaryAccum {
+  minStart: number
+  maxEnd: number
+  totalDurationMs: number
+  weightedProgressSum: number
+  hasAnyProgress: boolean
+  minBaselineStart: number
+  maxBaselineEnd: number
+  totalBaselineDurationMs: number
+  weightedBaselineProgressSum: number
+  hasAnyBaseline: boolean
+  hasAnyBaselineProgress: boolean
+  taskCount: number
+  leafTaskCount: number
+  allLeafFilteredOut: boolean
+  allTasksFilteredOut: boolean
+}
+
+const FILTERED_OPACITY_RE = /opacity:\s*0(\.\d+)?/i
+
+function isTaskFilteredOutFlag(t: GanttTask): boolean {
+  return (
+    (t as any)._isFilteredOut === true ||
+    (typeof t.style === 'string' && FILTERED_OPACITY_RE.test(t.style))
+  )
+}
+
+function createEmptyAccum(): SubtreeSummaryAccum {
+  return {
+    minStart: Infinity,
+    maxEnd: -Infinity,
+    totalDurationMs: 0,
+    weightedProgressSum: 0,
+    hasAnyProgress: false,
+    minBaselineStart: Infinity,
+    maxBaselineEnd: -Infinity,
+    totalBaselineDurationMs: 0,
+    weightedBaselineProgressSum: 0,
+    hasAnyBaseline: false,
+    hasAnyBaselineProgress: false,
+    taskCount: 0,
+    leafTaskCount: 0,
+    allLeafFilteredOut: true,
+    allTasksFilteredOut: true,
+  }
+}
+
+function addTaskToAccum(acc: SubtreeSummaryAccum, task: GanttTask): void {
+  const s = task.start.getTime()
+  const e = task.end.getTime()
+  if (s < acc.minStart) acc.minStart = s
+  if (e > acc.maxEnd) acc.maxEnd = e
+
+  const duration = Math.max(1, e - s)
+  acc.totalDurationMs += duration
+
+  if (task.progress !== undefined && !Number.isNaN(task.progress)) {
+    acc.hasAnyProgress = true
+    acc.weightedProgressSum += (task.progress ?? 0) * duration
+  }
+
+  if (task.baseline) {
+    const bs = task.baseline.start.getTime()
+    const be = task.baseline.end.getTime()
+    if (!Number.isNaN(bs) && !Number.isNaN(be)) {
+      acc.hasAnyBaseline = true
+      if (bs < acc.minBaselineStart) acc.minBaselineStart = bs
+      if (be > acc.maxBaselineEnd) acc.maxBaselineEnd = be
+
+      const bDuration = Math.max(1, be - bs)
+      acc.totalBaselineDurationMs += bDuration
+
+      if (task.baseline.progress !== undefined && !Number.isNaN(task.baseline.progress)) {
+        acc.hasAnyBaselineProgress = true
+        acc.weightedBaselineProgressSum += (task.baseline.progress ?? 0) * bDuration
+      }
+    }
+  }
+
+  acc.taskCount++
+  const filteredOut = isTaskFilteredOutFlag(task)
+  if (!filteredOut) {
+    acc.allTasksFilteredOut = false
+  }
+  if (task.type !== 'summary') {
+    acc.leafTaskCount++
+    if (!filteredOut) {
+      acc.allLeafFilteredOut = false
+    }
+  }
+}
+
+function mergeAccum(target: SubtreeSummaryAccum, src: SubtreeSummaryAccum): void {
+  if (src.taskCount === 0) return
+  if (src.minStart < target.minStart) target.minStart = src.minStart
+  if (src.maxEnd > target.maxEnd) target.maxEnd = src.maxEnd
+  target.totalDurationMs += src.totalDurationMs
+  if (src.hasAnyProgress) {
+    target.hasAnyProgress = true
+    target.weightedProgressSum += src.weightedProgressSum
+  }
+  if (src.hasAnyBaseline) {
+    target.hasAnyBaseline = true
+    if (src.minBaselineStart < target.minBaselineStart) target.minBaselineStart = src.minBaselineStart
+    if (src.maxBaselineEnd > target.maxBaselineEnd) target.maxBaselineEnd = src.maxBaselineEnd
+    target.totalBaselineDurationMs += src.totalBaselineDurationMs
+    if (src.hasAnyBaselineProgress) {
+      target.hasAnyBaselineProgress = true
+      target.weightedBaselineProgressSum += src.weightedBaselineProgressSum
+    }
+  }
+  target.taskCount += src.taskCount
+  target.leafTaskCount += src.leafTaskCount
+  if (!src.allLeafFilteredOut) target.allLeafFilteredOut = false
+  if (!src.allTasksFilteredOut) target.allTasksFilteredOut = false
+}
 
 export interface TreeControllerHost extends ReactiveControllerHost, HTMLElement {
   rows: GanttRow[]
@@ -42,6 +157,27 @@ export class TreeController implements ReactiveController {
   private _filterOverride: GanttFilterConfig | null = null
   private _lastExplicitOptionFilter: GanttFilterConfig | null | undefined = undefined
 
+  private _cacheVersion = 0
+  private _displayRowsCache: {
+    rowsRef: GanttRow[]
+    rowsLen: number
+    optionRef: GanttChartOption | undefined
+    sortCol: string | null
+    sortDir: string | null
+    colsRef: GanttColumn[] | undefined
+    version: number
+    result: GanttRow[]
+  } | null = null
+  private _filterResultCache: {
+    rowsRef: GanttRow[]
+    rowsLen: number
+    filterRef: GanttFilterConfig | null
+    colsRef: GanttColumn[] | undefined
+    includeHidden: boolean
+    version: number
+    result: GanttFilterResult
+  } | null = null
+
   constructor(host: TreeControllerHost) {
     this.host = host
     host.addController(this)
@@ -50,15 +186,23 @@ export class TreeController implements ReactiveController {
   hostConnected(): void {}
   hostDisconnected(): void {}
 
+  public invalidateCache(): void {
+    this._cacheVersion++
+    this._displayRowsCache = null
+    this._filterResultCache = null
+  }
+
   /**
    * 外部から渡されたrows配列の各行のcollapsedフラグと内部のSetを同期する
    */
   public syncCollapsedWithRows(rows: GanttRow[]): { rows: GanttRow[]; hasChanges: boolean } {
     const currentRowIds = new Set(rows.map((r) => r.id))
+    let internalCollapsedChanged = false
     for (const id of this.collapsedRowIds) {
       if (!currentRowIds.has(id)) {
         this.collapsedRowIds.delete(id)
         this.prevExternalCollapsed.delete(id)
+        internalCollapsedChanged = true
       }
     }
 
@@ -72,8 +216,10 @@ export class TreeController implements ReactiveController {
         this.prevExternalCollapsed.set(row.id, currentExternal)
         if (currentExternal === true) {
           this.collapsedRowIds.add(row.id)
+          internalCollapsedChanged = true
         } else if (currentExternal === false) {
           this.collapsedRowIds.delete(row.id)
+          internalCollapsedChanged = true
         }
       }
 
@@ -84,6 +230,10 @@ export class TreeController implements ReactiveController {
       }
       return row
     })
+
+    if (hasCollapsedChanges || internalCollapsedChanged) {
+      this.invalidateCache()
+    }
 
     return { rows: updatedRows, hasChanges: hasCollapsedChanges }
   }
@@ -102,10 +252,38 @@ export class TreeController implements ReactiveController {
    * 現在の行配列に対するフィルタ評価結果を取得する
    */
   public getFilterResult(): GanttFilterResult {
-    return evaluateRowFilter(this.host.rows, this.getFilter(), {
-      columns: this.host.effectiveGridColumns ?? this.host.option?.grid?.columns,
-      includeHidden: Boolean(this.host.option?.showHiddenRows),
+    const rows = this.host.rows
+    const filter = this.getFilter()
+    const columns = this.host.effectiveGridColumns ?? this.host.option?.grid?.columns
+    const includeHidden = Boolean(this.host.option?.showHiddenRows)
+
+    const cached = this._filterResultCache
+    if (
+      cached &&
+      cached.rowsRef === rows &&
+      cached.rowsLen === rows.length &&
+      cached.filterRef === filter &&
+      cached.colsRef === columns &&
+      cached.includeHidden === includeHidden &&
+      cached.version === this._cacheVersion
+    ) {
+      return cached.result
+    }
+
+    const result = evaluateRowFilter(rows, filter, {
+      columns,
+      includeHidden,
     })
+    this._filterResultCache = {
+      rowsRef: rows,
+      rowsLen: rows.length,
+      filterRef: filter,
+      colsRef: columns,
+      includeHidden,
+      version: this._cacheVersion,
+      result,
+    }
+    return result
   }
 
   /**
@@ -114,6 +292,7 @@ export class TreeController implements ReactiveController {
   public setFilter(filter: GanttFilterConfig | null): GanttFilterResult {
     this._hasFilterOverride = true
     this._filterOverride = filter
+    this.invalidateCache()
     this.host.invalidateLayoutCache?.()
     const result = this.getFilterResult()
     this.host.requestUpdate()
@@ -146,6 +325,7 @@ export class TreeController implements ReactiveController {
       this._lastExplicitOptionFilter = nextFilter
       this._hasFilterOverride = false
       this._filterOverride = null
+      this.invalidateCache()
       this.host.invalidateLayoutCache?.()
       if (hadPreviousOption) {
         const effectiveFilter = this.getFilter()
@@ -168,6 +348,42 @@ export class TreeController implements ReactiveController {
    * 現在の展開状態・フィルタ設定・ツリーオプションに基づいて表示対象の行配列を計算する
    */
   public getDisplayRows(): GanttRow[] {
+    const rows = this.host.rows
+    const option = this.host.option
+    const sortState = this.host.getEffectiveSortState?.() ?? null
+    const sortCol = sortState?.columnId ?? null
+    const sortDir = sortState?.direction ?? null
+    const colsRef = this.host.effectiveGridColumns
+
+    const cached = this._displayRowsCache
+    if (
+      cached &&
+      cached.rowsRef === rows &&
+      cached.rowsLen === rows.length &&
+      cached.optionRef === option &&
+      cached.sortCol === sortCol &&
+      cached.sortDir === sortDir &&
+      cached.colsRef === colsRef &&
+      cached.version === this._cacheVersion
+    ) {
+      return cached.result
+    }
+
+    const result = this.computeDisplayRows()
+    this._displayRowsCache = {
+      rowsRef: rows,
+      rowsLen: rows.length,
+      optionRef: option,
+      sortCol,
+      sortDir,
+      colsRef,
+      version: this._cacheVersion,
+      result,
+    }
+    return result
+  }
+
+  private computeDisplayRows(): GanttRow[] {
     const treeEnabled = this.host.option?.tree?.enabled !== false
     const showHiddenRows = this.host.option?.showHiddenRows ?? false
     const filterConfig = this.getFilter()
@@ -266,35 +482,67 @@ export class TreeController implements ReactiveController {
       return this.applyHierarchicalSortIfNeeded(baseRows)
     }
 
-    // 子を持つ行を特定
-    const rowsWithChildren = new Set<string>()
+    // O(N) で親子マップを構築し、各親行配下の子孫タスク統計をメモ化ボトムアップ集約する
+    const childrenMap = new Map<string, GanttRow[]>()
     for (const r of sourceRowsForSummary) {
-      if (r.parentId) rowsWithChildren.add(r.parentId)
+      if (r.parentId) {
+        let list = childrenMap.get(r.parentId)
+        if (!list) {
+          list = []
+          childrenMap.set(r.parentId, list)
+        }
+        list.push(r)
+      }
     }
 
+    if (childrenMap.size === 0) {
+      return this.applyHierarchicalSortIfNeeded(baseRows)
+    }
+
+    const subtreeCache = new Map<string, SubtreeSummaryAccum>()
+    const visiting = new Set<string>()
+
+    const getDescendantSummary = (parentId: string): SubtreeSummaryAccum => {
+      const cached = subtreeCache.get(parentId)
+      if (cached) return cached
+
+      const acc = createEmptyAccum()
+      if (visiting.has(parentId)) return acc
+      visiting.add(parentId)
+
+      const directChildren = childrenMap.get(parentId)
+      if (directChildren) {
+        for (const child of directChildren) {
+          if (child.tasks && child.tasks.length > 0) {
+            for (const t of child.tasks) {
+              addTaskToAccum(acc, t)
+            }
+          }
+          if (childrenMap.has(child.id)) {
+            mergeAccum(acc, getDescendantSummary(child.id))
+          }
+        }
+      }
+
+      visiting.delete(parentId)
+      subtreeCache.set(parentId, acc)
+      return acc
+    }
+
+    const defaultSummaryColor = this.host.option?.tree?.summaryColor
     const resultRows = baseRows.map((row) => {
-      const isParent = rowsWithChildren.has(row.id)
+      const isParent = childrenMap.has(row.id)
       const needsSummary = row.isSummary || isParent
       if (needsSummary && isParent) {
-        const childIds = computeChildRowIds(sourceRowsForSummary, row.id, true)
-        const childRows = sourceRowsForSummary.filter((r) => childIds.includes(r.id))
-        const allChildTasks = childRows.flatMap((r) => r.tasks)
-        if (allChildTasks.length > 0) {
-          const effectiveColor = row.summaryColor || this.host.option?.tree?.summaryColor
-
-          // 子タスクが全て半透明化（フィルタアウト）されているかを判定
-          const leafTasks = allChildTasks.filter((t) => t.type !== 'summary')
-          const tasksToCheck = leafTasks.length > 0 ? leafTasks : allChildTasks
-          const isTaskFilteredOut = (t: any) =>
-            t._isFilteredOut === true ||
-            (typeof t.style === 'string' && /opacity:\s*0(\.\d+)?/i.test(t.style))
+        const acc = getDescendantSummary(row.id)
+        if (acc.taskCount > 0 && acc.minStart !== Infinity && acc.maxEnd !== -Infinity) {
+          const effectiveColor = row.summaryColor || defaultSummaryColor
 
           const isParentDirectlyMatched =
             filterResult?.mode === 'dim' && filterResult.matchedRowIds.has(row.id)
           const allChildrenFilteredOut =
             !isParentDirectlyMatched &&
-            tasksToCheck.length > 0 &&
-            tasksToCheck.every((t) => isTaskFilteredOut(t))
+            (acc.leafTaskCount > 0 ? acc.allLeafFilteredOut : acc.allTasksFilteredOut)
 
           let summaryStyle = effectiveColor ? `background-color: ${effectiveColor};` : ''
           if (allChildrenFilteredOut) {
@@ -302,32 +550,51 @@ export class TreeController implements ReactiveController {
             summaryStyle = `${summaryStyle}${separator} opacity: 0.2;`.trim()
           }
 
-          const summaryTask = computeSummaryTask(allChildTasks, {
+          const calculatedProgress =
+            acc.hasAnyProgress && acc.totalDurationMs > 0
+              ? Math.round((acc.weightedProgressSum / acc.totalDurationMs) * 10) / 10
+              : undefined
+
+          const calculatedBaselineProgress =
+            acc.hasAnyBaselineProgress && acc.totalBaselineDurationMs > 0
+              ? Math.round((acc.weightedBaselineProgressSum / acc.totalBaselineDurationMs) * 10) / 10
+              : undefined
+
+          let baseline =
+            acc.hasAnyBaseline &&
+            acc.minBaselineStart !== Infinity &&
+            acc.maxBaselineEnd !== -Infinity
+              ? {
+                  start: new Date(acc.minBaselineStart),
+                  end: new Date(acc.maxBaselineEnd),
+                  progress: calculatedBaselineProgress,
+                  ...(allChildrenFilteredOut ? { style: 'opacity: 0.2;' } : {}),
+                }
+              : undefined
+
+          const summaryTask: GanttTask = {
             id: `${row.id}-summary`,
             name: row.name,
+            start: new Date(acc.minStart),
+            end: new Date(acc.maxEnd),
+            type: 'summary',
+            movable: 'none',
+            resizable: false,
+            progress: calculatedProgress,
+            baseline,
             style: summaryStyle || undefined,
             labelStyle: allChildrenFilteredOut ? 'opacity: 0.2;' : undefined,
-          })
-          if (summaryTask) {
-            if (allChildrenFilteredOut) {
-              ;(summaryTask as any)._isFilteredOut = true
-              if (summaryTask.baseline) {
-                const bStyle = summaryTask.baseline.style || ''
-                const bSep = bStyle && !bStyle.trim().endsWith(';') ? ';' : ''
-                summaryTask.baseline = {
-                  ...summaryTask.baseline,
-                  style: `${bStyle}${bSep} opacity: 0.2;`.trim(),
-                }
-              }
-            }
+          }
+          if (allChildrenFilteredOut) {
+            ;(summaryTask as any)._isFilteredOut = true
+          }
 
-            const normalTasks = (row.tasks || []).filter(
-              (t) => t.id !== summaryTask.id && t.type !== 'summary',
-            )
-            return {
-              ...row,
-              tasks: [summaryTask, ...normalTasks],
-            }
+          const normalTasks = (row.tasks || []).filter(
+            (t) => t.id !== summaryTask.id && t.type !== 'summary',
+          )
+          return {
+            ...row,
+            tasks: [summaryTask, ...normalTasks],
           }
         }
       }
@@ -369,6 +636,7 @@ export class TreeController implements ReactiveController {
       this.collapsedRowIds.delete(rowId)
     }
     this.prevExternalCollapsed.set(rowId, newCollapsed)
+    this.invalidateCache()
 
     this.host.rows = this.host.rows.map((r) =>
       r.id === rowId ? { ...r, collapsed: newCollapsed } : r,
@@ -411,6 +679,7 @@ export class TreeController implements ReactiveController {
       this.collapsedRowIds.add(id)
       this.prevExternalCollapsed.set(id, true)
     }
+    this.invalidateCache()
 
     this.host.rows = this.host.rows.map((r) =>
       rowsWithChildren.has(r.id) ? { ...r, collapsed: true } : r,
@@ -435,6 +704,7 @@ export class TreeController implements ReactiveController {
       this.prevExternalCollapsed.set(id, false)
     }
     this.collapsedRowIds.clear()
+    this.invalidateCache()
 
     this.host.rows = this.host.rows.map((r) =>
       r.collapsed ? { ...r, collapsed: false } : r,

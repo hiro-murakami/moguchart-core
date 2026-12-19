@@ -9,37 +9,51 @@ import type { GanttRow, GanttTask } from './types.js'
  */
 export function computeRowLevels(rows: GanttRow[]): Map<string, number> {
   const rowMap = new Map<string, GanttRow>()
-  for (const row of rows) {
-    rowMap.set(row.id, row)
+  for (let i = 0; i < rows.length; i++) {
+    rowMap.set(rows[i].id, rows[i])
   }
 
   const levels = new Map<string, number>()
 
-  for (const row of rows) {
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]
     if (levels.has(row.id)) continue
 
-    let level = 0
+    // パスを辿って計算済みノードに到達したらメモ化再利用（循環参照も安全にガード）
+    const chain: string[] = [row.id]
+    const inChain = new Set<string>([row.id])
     let currParentId = row.parentId
-    const visited = new Set<string>([row.id])
+    let baseLevel = 0
+    let hitCycle = false
 
     while (currParentId) {
-      if (visited.has(currParentId)) {
-        // 循環参照を検出した場合はループを終了
+      const cachedParentLevel = levels.get(currParentId)
+      if (cachedParentLevel !== undefined) {
+        baseLevel = cachedParentLevel + 1
         break
       }
-      visited.add(currParentId)
-
+      if (inChain.has(currParentId)) {
+        // 循環参照を検出した場合はループを終了（従来の動作と同じく開始行からのホップ数にフォールバック）
+        hitCycle = true
+        break
+      }
       const parentRow = rowMap.get(currParentId)
       if (!parentRow) {
-        // 存在しない親ID
         break
       }
-
-      level++
+      inChain.add(currParentId)
+      chain.push(currParentId)
       currParentId = parentRow.parentId
     }
 
-    levels.set(row.id, level)
+    if (hitCycle) {
+      // 循環参照に含まれる開始行は従来どおり自分起点で訪問したユニーク親数を記録
+      levels.set(row.id, chain.length - 1)
+    } else {
+      for (let k = chain.length - 1; k >= 0; k--) {
+        levels.set(chain[k], baseLevel + (chain.length - 1 - k))
+      }
+    }
   }
 
   return levels
@@ -103,9 +117,10 @@ export function computeChildRowIds(
   const result: string[] = []
   const queue = [...(childrenMap.get(parentId) ?? [])]
   const visited = new Set<string>()
+  let head = 0
 
-  while (queue.length > 0) {
-    const childId = queue.shift()!
+  while (head < queue.length) {
+    const childId = queue[head++]
     if (visited.has(childId)) continue
     visited.add(childId)
     result.push(childId)
@@ -113,7 +128,9 @@ export function computeChildRowIds(
     if (recursive) {
       const nextChildren = childrenMap.get(childId)
       if (nextChildren) {
-        queue.push(...nextChildren)
+        for (let i = 0; i < nextChildren.length; i++) {
+          queue.push(nextChildren[i])
+        }
       }
     }
   }
@@ -133,41 +150,62 @@ export function computeVisibleTreeRows(
   includeHidden = false,
 ): GanttRow[] {
   const rowMap = new Map<string, GanttRow>()
-  for (const row of rows) {
-    rowMap.set(row.id, row)
-  }
-
-  // collapsed === true な親IDのSet
   const collapsedParentIds = new Set<string>()
-  for (const row of rows) {
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]
+    rowMap.set(row.id, row)
     if (row.collapsed) {
       collapsedParentIds.add(row.id)
     }
   }
 
-  return rows.filter((row) => {
-    if (!includeHidden && row.visible === false) {
-      return false
-    }
+  if (collapsedParentIds.size === 0) {
+    return includeHidden ? [...rows] : rows.filter((row) => row.visible !== false)
+  }
 
-    // 先祖のいずれかが collapsed かどうかをチェック
+  // 各行について「先祖のいずれかが collapsed か」をメモ化（O(N)）
+  const hasCollapsedAncestor = new Map<string, boolean>()
+
+  const checkAncestorCollapsed = (row: GanttRow): boolean => {
     let currParentId = row.parentId
-    const visited = new Set<string>()
+    if (!currParentId) return false
+    const chain: string[] = []
+    const visited = new Set<string>([row.id])
+    let collapsed = false
 
     while (currParentId) {
+      if (collapsedParentIds.has(currParentId)) {
+        collapsed = true
+        break
+      }
+      const cached = hasCollapsedAncestor.get(currParentId)
+      if (cached !== undefined) {
+        collapsed = cached
+        break
+      }
       if (visited.has(currParentId)) break
       visited.add(currParentId)
-
-      if (collapsedParentIds.has(currParentId)) {
-        return false
-      }
+      chain.push(currParentId)
 
       const parentRow = rowMap.get(currParentId)
       currParentId = parentRow?.parentId
     }
 
-    return true
-  })
+    for (let i = 0; i < chain.length; i++) {
+      hasCollapsedAncestor.set(chain[i], collapsed)
+    }
+    return collapsed
+  }
+
+  const visible: GanttRow[] = []
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]
+    if (!includeHidden && row.visible === false) continue
+    if (!checkAncestorCollapsed(row)) {
+      visible.push(row)
+    }
+  }
+  return visible
 }
 
 /**
@@ -292,77 +330,88 @@ export function canDropRow(
   const ids = Array.isArray(movingRowIds) ? movingRowIds : [movingRowIds]
   if (ids.length === 0) return false
 
+  const movingIdSet = new Set<string>(ids)
+
   // 自分自身へのドロップは不可
-  if (ids.includes(targetRowId)) {
+  if (movingIdSet.has(targetRowId)) {
     return false
   }
 
   const rowMap = new Map<string, GanttRow>()
-  for (const r of rows) {
+  let targetHasChildren = false
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i]
     rowMap.set(r.id, r)
+    if (r.parentId === targetRowId) {
+      targetHasChildren = true
+    }
   }
 
   const targetRow = rowMap.get(targetRowId)
   if (!targetRow) return false
 
-  // 移動対象行の取得
-  const movingRows: GanttRow[] = []
-  for (const id of ids) {
-    const r = rowMap.get(id)
-    if (r) movingRows.push(r)
-  }
-  if (movingRows.length === 0) return false
-
-  // 循環参照ガード 1: 移動対象自身またはその子孫に targetRowId が含まれていないか検証
-  for (const id of ids) {
-    const descendantIds = computeChildRowIds(rows, id, true)
-    if (descendantIds.includes(targetRowId)) {
+  // 移動対象行の取得と同一親検証
+  let firstParentId: string | null | undefined = undefined
+  let movingCount = 0
+  for (let i = 0; i < ids.length; i++) {
+    const r = rowMap.get(ids[i])
+    if (!r) continue
+    const pid = r.parentId ?? null
+    if (firstParentId === undefined) {
+      firstParentId = pid
+    } else if (pid !== firstParentId) {
+      // 異なる親を持つ行が混ざっている複数行移動は禁止
       return false
     }
+    movingCount++
+  }
+  if (movingCount === 0) return false
+  const resolvedFirstParentId = firstParentId ?? null
+
+  // ヘルパー: あるノードの祖先（自身含む）に movingIdSet の要素が存在するか O(depth) で判定
+  const isSelfOrDescendantOfMoving = (startRowId: string): boolean => {
+    let currId: string | null | undefined = startRowId
+    const visited = new Set<string>()
+    while (currId) {
+      if (movingIdSet.has(currId)) return true
+      if (visited.has(currId)) break
+      visited.add(currId)
+      const currRow = rowMap.get(currId)
+      currId = currRow?.parentId
+    }
+    return false
   }
 
-  // 移動対象の親IDを確認（すべて同一親でなければならない）
-  const firstParentId = movingRows[0].parentId ?? null
-  const allSameParent = movingRows.every((r) => (r.parentId ?? null) === firstParentId)
-  if (!allSameParent) {
-    // 異なる親を持つ行が混ざっている複数行移動は禁止
+  // 循環参照ガード 1: 移動対象自身またはその子孫に targetRowId が含まれていないか検証
+  if (isSelfOrDescendantOfMoving(targetRowId)) {
     return false
   }
 
   // もしターゲットが子を持ち、かつ展開されている場合、
   // 移動対象がその親自身の子行でなければ（先頭への移動以外）、親行の bottom に割り込むと最初の子の前に挟まるため禁止
   if (position === 'bottom') {
-    const targetHasChildren = rows.some((r) => r.parentId === targetRow.id)
     if (targetHasChildren && !targetRow.collapsed) {
-      if (firstParentId !== targetRow.id) {
+      if (resolvedFirstParentId !== targetRow.id) {
         return false
       }
     }
   }
 
   // ドロップ先で決まる新しい親IDの決定:
-  // 1) ターゲットが自身の直接の親行（targetRow.id === firstParentId）の場合:
-  //    - bottom: 親配下の先頭に移動（親はそのまま firstParentId）
+  // 1) ターゲットが自身の直接の親行（targetRow.id === resolvedFirstParentId）の場合:
+  //    - bottom: 親配下の先頭に移動（親はそのまま resolvedFirstParentId）
   //    - top: 親行の前へ移動（親は targetRow.parentId）
   // 2) ターゲットがそれ以外の行の場合:
   //    - 常に targetRow.parentId が新しい親IDとなる
   const newParentId =
-    firstParentId !== null && targetRow.id === firstParentId && position === 'bottom'
-      ? firstParentId
+    resolvedFirstParentId !== null && targetRow.id === resolvedFirstParentId && position === 'bottom'
+      ? resolvedFirstParentId
       : (targetRow.parentId ?? null)
 
   // 循環参照ガード 2: 新しい親IDが移動対象自身またはその子孫であってはならない
   // （例: 親行 P を P の子行 C の兄弟にすることはできない）
-  if (newParentId !== null) {
-    if (ids.includes(newParentId)) {
-      return false
-    }
-    for (const id of ids) {
-      const descendantIds = computeChildRowIds(rows, id, true)
-      if (descendantIds.includes(newParentId)) {
-        return false
-      }
-    }
+  if (newParentId !== null && isSelfOrDescendantOfMoving(newParentId)) {
+    return false
   }
 
   return true

@@ -77,8 +77,9 @@ export function computeCriticalPath(rows: GanttRow[]): Set<string> {
   }
 
   const topoOrder: string[] = []
-  while (queue.length > 0) {
-    const current = queue.shift()!
+  let queueHead = 0
+  while (queueHead < queue.length) {
+    const current = queue[queueHead++]
     topoOrder.push(current)
     for (const succ of successors.get(current) ?? []) {
       if (!connectedTaskIds.has(succ)) continue

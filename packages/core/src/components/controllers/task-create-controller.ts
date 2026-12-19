@@ -386,7 +386,9 @@ export class TaskCreateController implements ReactiveController {
 
   private updatePreviewFromPointer(e: PointerEvent, cfg: ResolvedTaskCreationConfig): void {
     if (!this.dragSession) return
-    const container = this.host.shadowRoot?.querySelector('.scroll-container') as HTMLElement | null
+    const container =
+      (this.host as any).getScrollContainer?.() ??
+      (this.host.shadowRoot?.querySelector('.scroll-container') as HTMLElement | null)
     if (!container) return
 
     const rect = container.getBoundingClientRect()
@@ -398,6 +400,15 @@ export class TaskCreateController implements ReactiveController {
       currentTimelineX,
       cfg,
     )
+
+    const rangeChanged =
+      !this.createPreview ||
+      this.dragSession.currentStart.getTime() !== start.getTime() ||
+      this.dragSession.currentEnd.getTime() !== end.getTime()
+
+    if (!rangeChanged) {
+      return
+    }
 
     this.dragSession.currentStart = start
     this.dragSession.currentEnd = end

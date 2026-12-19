@@ -40,8 +40,6 @@ export class GanttMinimapElement extends LitElement {
   @property({ type: Array }) rows: GanttRow[] = []
   @property({ type: Object }) option!: GanttChartOption
   @property({ type: String }) theme: 'light' | 'dark' = 'light'
-  @property({ type: Number }) scrollLeft = 0
-  @property({ type: Number }) scrollTop = 0
   @property({ type: Number }) viewportWidth = 0
   @property({ type: Number }) viewportHeight = 0
   @property({ type: Number }) contentWidth = 0
@@ -49,6 +47,34 @@ export class GanttMinimapElement extends LitElement {
   @property({ type: Number }) calendarHeight = 0
   @property({ type: Number }) rowHeaderWidth = 0
   @property({ type: Object }) currentTime = new Date()
+  @property({ attribute: false }) precomputedLayouts?: Array<{
+    laneResult?: { tasksRef?: unknown; tasksWithLanes: any[]; laneCount: number }
+  }>
+
+  private _scrollLeft = 0
+  private _scrollTop = 0
+
+  @property({ type: Number })
+  get scrollLeft(): number {
+    return this._scrollLeft
+  }
+  set scrollLeft(val: number) {
+    const oldVal = this._scrollLeft
+    if (oldVal === val) return
+    this._scrollLeft = val
+    this.requestUpdate('scrollLeft', oldVal)
+  }
+
+  @property({ type: Number })
+  get scrollTop(): number {
+    return this._scrollTop
+  }
+  set scrollTop(val: number) {
+    const oldVal = this._scrollTop
+    if (oldVal === val) return
+    this._scrollTop = val
+    this.requestUpdate('scrollTop', oldVal)
+  }
 
   @state() private isCollapsed = false
   @state() private isDragging = false
@@ -59,6 +85,7 @@ export class GanttMinimapElement extends LitElement {
   @state() private position: { right: number; bottom: number } | null = null
 
   @query('canvas') private canvasEl?: HTMLCanvasElement
+  @query('.minimap-viewport') private viewportEl?: HTMLElement
 
   private dragStartX = 0
   private dragStartY = 0
@@ -82,6 +109,14 @@ export class GanttMinimapElement extends LitElement {
   private lastParentHeight: number | null = null
   private lastMinimapWidth: number | null = null
   private lastMinimapHeight: number | null = null
+  private _measuredParentWidth = 0
+  private _measuredParentHeight = 0
+  private _hasRenderedCanvas = false
+  private _cachedDisplayRowLanes: {
+    rowsRef: GanttRow[]
+    showHidden: boolean
+    items: Array<{ row: GanttRow; tasksWithLanes: any[]; laneCount: number }>
+  } | null = null
   private parentResizeObserver: ResizeObserver | null = null
 
   static styles = css`
@@ -339,7 +374,7 @@ export class GanttMinimapElement extends LitElement {
   override firstUpdated(changedProperties: PropertyValues) {
     super.firstUpdated(changedProperties)
     this.setupParentResizeObserver()
-    const { width, height } = this.getParentDimensions()
+    const { width, height } = this.getParentDimensions(true)
     if (width > 0 && height > 0) {
       this.lastParentWidth = width
       this.lastParentHeight = height
@@ -354,23 +389,74 @@ export class GanttMinimapElement extends LitElement {
     this.parentResizeObserver = null
   }
 
+  /**
+   * 親チャートのスクロール時に Lit 再レンダリングおよび Canvas 再描画を伴わず
+   * ビューポート枠の DOM 位置のみを直接同期する。
+   */
+  public syncScrollPosition(scrollLeft: number, scrollTop: number): void {
+    if (this._scrollLeft === scrollLeft && this._scrollTop === scrollTop) return
+    this._scrollLeft = scrollLeft
+    this._scrollTop = scrollTop
+    if (this.isCollapsed) return
+    const vp = this.viewportEl ?? (this.shadowRoot?.querySelector('.minimap-viewport') as HTMLElement | null)
+    if (!vp) return
+    const scaleX = this.scaleX
+    const scaleY = this.scaleY
+    const minimapW = this.minimapWidth
+    const minimapH = this.minimapHeight
+    const vpLeft = Math.max(0, scrollLeft * scaleX)
+    const vpTop = Math.max(0, scrollTop * scaleY)
+    const vpWidth = Math.min(minimapW - vpLeft, Math.max(12, this.viewportWidth * scaleX))
+    const vpHeight = Math.min(minimapH - vpTop, Math.max(8, this.viewportHeight * scaleY))
+    vp.style.left = `${vpLeft}px`
+    vp.style.top = `${vpTop}px`
+    vp.style.width = `${vpWidth}px`
+    vp.style.height = `${vpHeight}px`
+  }
+
   private getParentTarget(): HTMLElement | null {
     return (this.parentElement as HTMLElement | null) ?? (this.offsetParent as HTMLElement | null) ?? ((this.getRootNode() as ShadowRoot)?.host as HTMLElement | null)
   }
 
-  private getParentDimensions(): { width: number; height: number } {
+  private getParentDimensions(forceMeasure = false): { width: number; height: number } {
+    if (!forceMeasure && this._measuredParentWidth > 0 && this._measuredParentHeight > 0) {
+      return { width: this._measuredParentWidth, height: this._measuredParentHeight }
+    }
     const parentEl = this.getParentTarget()
     const parentRect = parentEl?.getBoundingClientRect()
-    const width = (parentRect?.width && parentRect.width > 0)
-      ? parentRect.width
-      : (parentEl?.clientWidth && parentEl.clientWidth > 0)
-        ? parentEl.clientWidth
-        : (this.viewportWidth > 0 ? this.viewportWidth : (typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1200))
-    const height = (parentRect?.height && parentRect.height > 0)
-      ? parentRect.height
-      : (parentEl?.clientHeight && parentEl.clientHeight > 0)
-        ? parentEl.clientHeight
-        : (this.viewportHeight > 0 ? this.viewportHeight : (typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 800))
+    const measuredW =
+      parentRect?.width && parentRect.width > 0
+        ? parentRect.width
+        : parentEl?.clientWidth && parentEl.clientWidth > 0
+          ? parentEl.clientWidth
+          : 0
+    const measuredH =
+      parentRect?.height && parentRect.height > 0
+        ? parentRect.height
+        : parentEl?.clientHeight && parentEl.clientHeight > 0
+          ? parentEl.clientHeight
+          : 0
+    if (measuredW > 0 && measuredH > 0) {
+      this._measuredParentWidth = measuredW
+      this._measuredParentHeight = measuredH
+      return { width: measuredW, height: measuredH }
+    }
+    const width =
+      measuredW > 0
+        ? measuredW
+        : this.viewportWidth > 0
+          ? this.viewportWidth
+          : typeof window !== 'undefined' && window.innerWidth > 0
+            ? window.innerWidth
+            : 1200
+    const height =
+      measuredH > 0
+        ? measuredH
+        : this.viewportHeight > 0
+          ? this.viewportHeight
+          : typeof window !== 'undefined' && window.innerHeight > 0
+            ? window.innerHeight
+            : 800
     return { width, height }
   }
 
@@ -385,6 +471,8 @@ export class GanttMinimapElement extends LitElement {
       for (const entry of entries) {
         const cr = entry.contentRect
         if (cr && cr.width > 0 && cr.height > 0) {
+          this._measuredParentWidth = cr.width
+          this._measuredParentHeight = cr.height
           this.handleParentResize(cr.width, cr.height)
         }
       }
@@ -469,7 +557,8 @@ export class GanttMinimapElement extends LitElement {
       changedProperties.has('contentWidth') ||
       changedProperties.has('rows')
     ) {
-      const { width, height } = this.getParentDimensions()
+      const forceMeasure = changedProperties.has('viewportWidth') || changedProperties.has('viewportHeight')
+      const { width, height } = this.getParentDimensions(forceMeasure)
       if (width > 0 && height > 0) {
         this.handleParentResize(width, height)
       }
@@ -478,9 +567,33 @@ export class GanttMinimapElement extends LitElement {
 
   override updated(changedProperties: PropertyValues) {
     super.updated(changedProperties)
-    this.updateHostPosition()
+    if (
+      changedProperties.has('position') ||
+      changedProperties.has('isCollapsed') ||
+      !this._hasRenderedCanvas
+    ) {
+      this.updateHostPosition()
+    }
     if (!this.isCollapsed) {
-      this.renderCanvas()
+      const needsCanvasRedraw =
+        !this._hasRenderedCanvas ||
+        changedProperties.has('rows') ||
+        changedProperties.has('option') ||
+        changedProperties.has('theme') ||
+        changedProperties.has('contentWidth') ||
+        changedProperties.has('contentHeight') ||
+        changedProperties.has('viewportWidth') ||
+        changedProperties.has('viewportHeight') ||
+        changedProperties.has('calendarHeight') ||
+        changedProperties.has('currentTime') ||
+        changedProperties.has('isCollapsed') ||
+        changedProperties.has('customWidth') ||
+        changedProperties.has('customHeight') ||
+        changedProperties.has('precomputedLayouts')
+      if (needsCanvasRedraw) {
+        this.renderCanvas()
+        this._hasRenderedCanvas = true
+      }
     }
   }
 
@@ -521,7 +634,7 @@ export class GanttMinimapElement extends LitElement {
       this.position = { right: 16, bottom: 16 }
     }
 
-    const { width: pW, height: pH } = this.getParentDimensions()
+    const { width: pW, height: pH } = this.getParentDimensions(true)
     this.lastParentWidth = pW
     this.lastParentHeight = pH
     this.lastMinimapWidth = this.minimapWidth
@@ -703,7 +816,7 @@ export class GanttMinimapElement extends LitElement {
     this.resizeStartOriginRight = this.position?.right ?? 16
     this.resizeStartOriginBottom = this.position?.bottom ?? 16
 
-    const { width: pW, height: pH } = this.getParentDimensions()
+    const { width: pW, height: pH } = this.getParentDimensions(true)
     this.lastParentWidth = pW
     this.lastParentHeight = pH
     this.lastMinimapWidth = this.minimapWidth
@@ -876,46 +989,83 @@ export class GanttMinimapElement extends LitElement {
     }
 
     // 行グリッドラインおよびタスク描画
-    const displayRows = this.option?.showHiddenRows
-      ? this.rows
-      : this.rows.filter((r) => r.visible !== false)
+    const showHidden = Boolean(this.option?.showHiddenRows)
+    const displayRows = showHidden ? this.rows : this.rows.filter((r) => r.visible !== false)
+    const canUsePrecomputed =
+      Boolean(this.precomputedLayouts) && this.precomputedLayouts!.length === displayRows.length
+
+    let rowLaneItems: Array<{ row: GanttRow; tasksWithLanes: any[]; laneCount: number }>
+    if (!canUsePrecomputed) {
+      if (
+        this._cachedDisplayRowLanes &&
+        this._cachedDisplayRowLanes.rowsRef === this.rows &&
+        this._cachedDisplayRowLanes.showHidden === showHidden
+      ) {
+        rowLaneItems = this._cachedDisplayRowLanes.items
+      } else {
+        rowLaneItems = displayRows.map((row) => {
+          const { tasksWithLanes, laneCount } = calculateTaskLanes(row.tasks || [])
+          return { row, tasksWithLanes, laneCount }
+        })
+        this._cachedDisplayRowLanes = {
+          rowsRef: this.rows,
+          showHidden,
+          items: rowLaneItems,
+        }
+      }
+    } else {
+      rowLaneItems = []
+    }
 
     const barHeight = this.option?.bar?.height ?? DEFAULT_BAR_HEIGHT
     const barMargin = this.option?.bar?.margin ?? DEFAULT_BAR_MARGIN
+    const laneStride = barHeight + barMargin * 2
 
     let currentY = this.calendarHeight
     const startDate = this.option?.calendar?.start ?? new Date()
     const pxPerDay = this.option?.calendar?.pxPerDay ?? 30
     const pxPerMonth = this.option?.calendar?.pxPerMonth
+    const zebraFill = this.theme === 'dark' ? 'rgba(255, 255, 255, 0.02)' : 'rgba(0, 0, 0, 0.02)'
+    const progressFill = this.theme === 'dark' ? 'rgba(255, 255, 255, 0.3)' : 'rgba(0, 0, 0, 0.25)'
+    const dividerYs: number[] = []
 
     for (let i = 0; i < displayRows.length; i++) {
       const row = displayRows[i]
-      const { tasksWithLanes, laneCount } = calculateTaskLanes(row.tasks || [])
-      const rowHeight = laneCount * (barHeight + barMargin * 2)
+      let tasksWithLanes: any[]
+      let laneCount: number
+      if (canUsePrecomputed) {
+        const pre = this.precomputedLayouts![i]?.laneResult
+        if (pre && pre.tasksRef === row.tasks) {
+          tasksWithLanes = pre.tasksWithLanes
+          laneCount = pre.laneCount
+        } else {
+          const calc = calculateTaskLanes(row.tasks || [])
+          tasksWithLanes = calc.tasksWithLanes
+          laneCount = calc.laneCount
+        }
+      } else {
+        tasksWithLanes = rowLaneItems[i].tasksWithLanes
+        laneCount = rowLaneItems[i].laneCount
+      }
+      const rowHeight = laneCount * laneStride
 
       const rowTopMini = currentY * scaleY
       const rowHeightMini = Math.max(rowHeight * scaleY, 1)
 
       // 偶数行の薄いゼブラ背景（チャート領域）
       if (i % 2 === 1) {
-        ctx.fillStyle = this.theme === 'dark' ? 'rgba(255, 255, 255, 0.02)' : 'rgba(0, 0, 0, 0.02)'
+        ctx.fillStyle = zebraFill
         ctx.fillRect(0, rowTopMini, width, rowHeightMini)
       }
 
-      // 行の区切り線
-      ctx.strokeStyle = this.theme === 'dark' ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.05)'
-      ctx.lineWidth = 0.5
-      ctx.beginPath()
-      ctx.moveTo(0, rowTopMini + rowHeightMini)
-      ctx.lineTo(width, rowTopMini + rowHeightMini)
-      ctx.stroke()
+      dividerYs.push(rowTopMini + rowHeightMini)
 
       // タスクの描画
       for (const task of tasksWithLanes) {
         const taskX = dateToX(task.start, startDate, pxPerDay, pxPerMonth)
         const taskEndX = dateToX(task.end, startDate, pxPerDay, pxPerMonth)
         const taskW = Math.max(taskEndX - taskX, 1)
-        const taskY = currentY + task.lane * (barHeight + barMargin * 2) + barMargin
+        const taskY = currentY + task.lane * laneStride + barMargin
 
         const miniX = taskX * scaleX
         const miniY = taskY * scaleY
@@ -965,7 +1115,7 @@ export class GanttMinimapElement extends LitElement {
           const progressClamped = Math.min(100, Math.max(0, task.progress))
           const progressW = (miniW * progressClamped) / 100
           if (progressW > 0.5) {
-            ctx.fillStyle = this.theme === 'dark' ? 'rgba(255, 255, 255, 0.3)' : 'rgba(0, 0, 0, 0.25)'
+            ctx.fillStyle = progressFill
             if (miniW > 3 && miniH > 3) {
               ctx.beginPath()
               if (typeof ctx.roundRect === 'function') {
@@ -1002,6 +1152,19 @@ export class GanttMinimapElement extends LitElement {
       }
 
       currentY += rowHeight
+    }
+
+    // 行の区切り線を1パスでまとめて描画
+    if (dividerYs.length > 0) {
+      ctx.strokeStyle = this.theme === 'dark' ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.05)'
+      ctx.lineWidth = 0.5
+      ctx.beginPath()
+      for (let i = 0; i < dividerYs.length; i++) {
+        const y = dividerYs[i]
+        ctx.moveTo(0, y)
+        ctx.lineTo(width, y)
+      }
+      ctx.stroke()
     }
 
     // マイルストーンの描画
