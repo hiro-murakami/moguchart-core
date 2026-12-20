@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.10.1] - 2026-12-20
+
+### Changed
+
+- **Core Rendering, Interaction & Algorithm Performance Optimizations (`@mogura/moguchart-core`)**:
+  - Memoized `displayRows`, filter results, grid column layouts, WBS metadata, footer summaries, critical path, and row layouts with prop localization to `gantt-row`.
+  - Optimized auto-summary calculation to `O(N)` bottom-up DFS with cycle protection.
+  - Virtualized dependency SVG lines by viewport, cached path geometry, reused critical path sets, and delegated SVG pointer/mouse events.
+  - Synced minimap viewport and grid horizontal scroll directly via DOM without triggering full chart re-renders or Canvas redraws.
+  - Shared row background cells and month grid lines across rows via module-level LRU caching, and moved dynamic theme rules to static styles with memoized CSS custom properties.
+  - Eliminated unnecessary re-renders and layout reflows during cursor line movement, task drag/resize/progress/deadline editing, marquee selection, hidden tooltip updates, and plugin hook execution.
+  - Optimized core algorithms including Schwartzian transform hierarchical sorting, `O(depth)` `canDropRow`, `O(N)` descendant filtering & tree level memoization, binary search row lookup, non-working-day checker memoization, and arithmetic month-days calculation.
+  - Expanded performance regression and cache invalidation test coverage (`performance.test.ts`).
+
+### Fixed
+
+- **Prevent Progress Handle Knob from Overlapping Resize Handles (`gantt-bar`)**:
+  - Offset the progress handle knob below (or flipped above when bottom clearance is insufficient) the task bar so it no longer overlaps left/right resize handles at 0% or 100% progress, dimmed the knob while hovering resize handles, and hid the vertical indicator line at bar edges when idle.
+
+---
+
 ## [1.10.0] - 2026-11-21
 
 ### Added
