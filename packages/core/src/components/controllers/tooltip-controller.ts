@@ -2,18 +2,29 @@ import type { ReactiveController, ReactiveControllerHost } from 'lit'
 import { html, render } from 'lit'
 import { countWorkingDays } from '../../core/auto-schedule.js'
 import { jaLocale } from '../../core/i18n.js'
-import type { BarHoverEventDetail, GanttChartOption } from '../../core/types.js'
+import type {
+  BarHoverEventDetail,
+  GanttChartOption,
+  ProgressLinePoint,
+  TaskFloatInfo,
+} from '../../core/types.js'
 import { calculateTaskDelay, calculateTaskDeadline, isMilestoneTask } from '../../core/utils.js'
 import { extractTaskConstraint, formatConstraintDateLabel } from './constraint-drag-guide.js'
 
 export type TooltipState = BarHoverEventDetail & {
   visible: boolean
   below?: boolean
+  progressLinePoint?: {
+    lineLabel?: string
+    baseDate: Date
+    point: ProgressLinePoint
+  }
 }
 
 export interface TooltipControllerHost extends ReactiveControllerHost, HTMLElement {
   option: GanttChartOption
   draggingTask: any
+  getTaskFloat?: (taskId: string) => TaskFloatInfo | null
 }
 
 export class TooltipController implements ReactiveController {
@@ -73,6 +84,50 @@ export class TooltipController implements ReactiveController {
     }
   }
 
+  public handleProgressLinePointEnter(detail: {
+    x: number
+    y: number
+    lineLabel?: string
+    baseDate: Date
+    point: ProgressLinePoint
+  }): void {
+    if (
+      this.host.draggingTask ||
+      this.host.option.showTooltip === false ||
+      this.host.option.progressLine?.showTooltip === false
+    ) {
+      return
+    }
+    if (this.hoverTimer !== undefined) {
+      window.clearTimeout(this.hoverTimer)
+      this.hoverTimer = undefined
+    }
+    this.tooltip = {
+      task: {
+        id: detail.point.taskId ?? detail.point.rowId,
+        name: detail.point.taskName,
+        start: detail.point.progressDate,
+        end: detail.point.progressDate,
+        progress: detail.point.progress,
+      },
+      x: detail.x,
+      y: detail.y - 8,
+      barBottom: detail.y + 10,
+      visible: true,
+      below: false,
+      progressLinePoint: {
+        lineLabel: detail.lineLabel,
+        baseDate: detail.baseDate,
+        point: detail.point,
+      },
+    }
+    this.host.requestUpdate()
+  }
+
+  public handleProgressLinePointLeave(): void {
+    this.handleBarMouseLeave()
+  }
+
   public hideTooltip(): void {
     if (this.hoverTimer !== undefined) {
       window.clearTimeout(this.hoverTimer)
@@ -115,6 +170,43 @@ export class TooltipController implements ReactiveController {
     this._lastRenderedTooltipRef = this.tooltip
     this._lastRenderedOptionRef = this.host.option
 
+    if (this.tooltip.progressLinePoint) {
+      const { lineLabel, point } = this.tooltip.progressLinePoint
+      const locale = this.host.option.locale ?? jaLocale
+      const effDays = point.varianceWorkingDays ?? point.varianceDays
+      const absDays = Math.abs(effDays)
+      let statusText = ''
+      let statusColor = '#94a3b8'
+      if (point.status === 'behind') {
+        statusText = locale.tooltip.progressLineBehind
+          ? locale.tooltip.progressLineBehind(absDays)
+          : `基準日比 -${absDays}日遅れ`
+        statusColor = this.host.option.progressLine?.behindColor ?? '#f87171'
+      } else if (point.status === 'ahead') {
+        statusText = locale.tooltip.progressLineAhead
+          ? locale.tooltip.progressLineAhead(absDays)
+          : `基準日比 +${absDays}日先行`
+        statusColor = this.host.option.progressLine?.aheadColor ?? '#4ade80'
+      } else {
+        statusText = locale.tooltip.progressLineOnTrack ?? '予定通り'
+      }
+      const progressText = locale.tooltip.progress
+        ? locale.tooltip.progress(Math.round(point.progress))
+        : `進捗: ${Math.round(point.progress)}%`
+
+      render(
+        html`
+          <div style="font-weight: bold;">
+            ${point.taskName}${lineLabel ? ` (${lineLabel})` : ''}
+          </div>
+          <div class="tooltip-row">${progressText}</div>
+          <div class="tooltip-row" style="color: ${statusColor}; font-weight: 600;">
+            ${statusText}
+          </div>
+        `,
+        tooltipEl,
+      )
+    } else {
     const content = this.host.option.customRendering?.tooltip
       ? this.host.option.customRendering.tooltip(this.tooltip.task)
       : undefined
@@ -290,6 +382,33 @@ export class TooltipController implements ReactiveController {
         `
       }
 
+      const taskFloatInfo =
+        this.tooltip.task.type !== 'summary' &&
+        this.host.option.float?.enabled === true &&
+        this.host.option.float?.showTooltip !== false &&
+        this.host.getTaskFloat
+          ? this.host.getTaskFloat(this.tooltip.task.id)
+          : null
+      let floatRow: any = ''
+
+      if (taskFloatInfo) {
+        const tfDays = taskFloatInfo.totalFloatWorkingDays ?? taskFloatInfo.totalFloatDays
+        const ffDays = taskFloatInfo.freeFloatWorkingDays ?? taskFloatInfo.freeFloatDays
+        const floatText = locale.tooltip.floatSummary
+          ? locale.tooltip.floatSummary(tfDays, ffDays)
+          : `余裕: 全${tfDays}日 / 自由${ffDays}日`
+        const floatColor = taskFloatInfo.isNegative
+          ? (this.host.option.float?.negativeFloatColor ?? '#f87171')
+          : taskFloatInfo.isCritical
+            ? '#fbbf24'
+            : '#cbd5e1'
+        floatRow = html`
+          <div class="tooltip-row" style="color: ${floatColor}; font-size: 11px; margin-top: 3px; border-top: 1px solid rgba(255,255,255,0.1); padding-top: 3px;">
+            ${floatText}
+          </div>
+        `
+      }
+
       if (isMonthlyMode) {
         const endForDisplay = new Date(this.tooltip.task.end)
         if (!isMilestone) {
@@ -308,6 +427,7 @@ export class TooltipController implements ReactiveController {
             ${baselineRow}
             ${deadlineRow}
             ${constraintRow}
+            ${floatRow}
           `,
           tooltipEl,
         )
@@ -358,10 +478,12 @@ export class TooltipController implements ReactiveController {
             ${baselineRow}
             ${deadlineRow}
             ${constraintRow}
+            ${floatRow}
           `,
           tooltipEl,
         )
       }
+    }
     }
 
     // 画面端はみ出し調整

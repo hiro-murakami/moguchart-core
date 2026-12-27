@@ -13,6 +13,7 @@ import type {
   RowToggleCollapseEventDetail,
   GanttColumn,
   GridCellNavigationDirection,
+  TaskFloatInfo,
 } from '../core/types.js'
 import {
   calculateTaskLanes,
@@ -270,6 +271,7 @@ export class GanttRowElement extends LitElement {
   @property({ attribute: false }) gridColumnLayout?: CachedGridColumnLayout | null
   @property({ attribute: false }) selectedTaskIdSet?: ReadonlySet<string>
   @property({ attribute: false }) criticalPathTaskIdSet?: ReadonlySet<string>
+  @property({ attribute: false }) taskFloatMap?: ReadonlyMap<string, TaskFloatInfo> | null
   @property({ attribute: false }) draggingTaskIdSet?: ReadonlySet<string>
   @property({ attribute: false }) precomputedLaneResult?: PrecomputedRowLanes | null
   @property({ type: Object }) columnDropTarget: { columnId: string; position: 'left' | 'right' } | null = null
@@ -1157,6 +1159,8 @@ export class GanttRowElement extends LitElement {
       this.row.tasks,
       this.wbsCode,
       this.gridCalendarOptions,
+      undefined,
+      this.taskFloatMap,
     )
     this._editingValue = formatGridCellEditValue(col, cellValue, this.row, this.row.tasks, isMonthMode, isTimeMode)
     this._editingColumnId = columnId
@@ -1387,6 +1391,8 @@ export class GanttRowElement extends LitElement {
             this.row.tasks,
             this.wbsCode,
             this.gridCalendarOptions,
+            undefined,
+            this.taskFloatMap,
           )
           const customEl = col.editor({
             column: col,
@@ -1665,6 +1671,7 @@ export class GanttRowElement extends LitElement {
                       this.wbsCode,
                       this.gridCalendarOptions,
                       rowSummaryDates,
+                      this.taskFloatMap,
                     )
                     const formatted = formatGridCellValue(
                       col,
@@ -2035,6 +2042,12 @@ export class GanttRowElement extends LitElement {
                     minX = Math.min(minX, this.getDateX(task.baseline.start))
                     maxX = Math.max(maxX, this.getDateX(task.baseline.end))
                   }
+                  if (this.option.float?.enabled && this.taskFloatMap) {
+                    const fInfo = this.taskFloatMap.get(task.id)
+                    if (fInfo && fInfo.totalFloatMs > 0) {
+                      maxX = Math.max(maxX, this.getDateX(fInfo.totalFloatEndDate))
+                    }
+                  }
                   return maxX >= cullStartX && minX <= cullEndX
                 })
               : tasksWithLanes
@@ -2071,6 +2084,7 @@ export class GanttRowElement extends LitElement {
                     .multiDragSameRow="${this.multiDragSameRow}"
                     .isExporting="${this.isExporting}"
                     .isCriticalPath="${isTaskInCritical(task.id)}"
+                    .floatInfo="${this.taskFloatMap ? (this.taskFloatMap.get(task.id) ?? null) : null}"
                   />
                 `
               },

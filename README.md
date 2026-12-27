@@ -53,7 +53,9 @@ A lightweight yet feature-rich Gantt chart Web Component built with Lit. Works s
   - Configurable week start day
   - Built-in internationalization (Japanese, English, and custom locale extensibility)
 - 🔤 **Font Scaling (`fontScale`)**: Scale all text font sizes throughout the Gantt chart uniformly via `fontScale` option or `--moguchart-font-scale` CSS variable; calendar headers, task bars, as well as WBS tree toggle buttons and spacers scale dynamically to guarantee optimal layouts across display densities.
-- 🏁 **Milestones**: Display chart-wide vertical milestone lines with badges (`calendar.milestones`) as well as row-level diamond milestone tasks (`task.type: 'milestone'`, `bar.milestoneColor`) supporting dependency links, minimap rendering, grid integration, and Excel export.
+- 🏁 **Milestones & Time Ranges (`calendar.timeRanges`)**: Display chart-wide vertical milestone lines with badges (`calendar.milestones`), row-level diamond milestone tasks (`task.type: 'milestone'`, `bar.milestoneColor`), and full-height **Time Range highlight bands** (`calendar.timeRanges` with solid/dashed borders, hatched/custom patterns, sticky header/body labels, minimap rendering, and `time-range-click` events).
+- ⚡ **Progress Line (Inazuma Line / `option.progressLine`)**: Visualize project-wide schedule variance from a base date (or multiple historical base dates via `lines`) with a zigzag progress line, working-day-aware progress point calculation, collapsed WBS parent aggregation, status-colored nodes, hover tooltips, `progress-line-point-click` events, and `getProgressLineReport()` summary API.
+- 📏 **Schedule Float / Slack (`option.float`, `totalFloat` & `freeFloat` Grid Columns)**: Full CPM forward & backward pass calculating **Total Float** and **Free Float** across `FS`/`SS`/`FF`/`SF` dependencies + lag, working-day calendars, `SNET`/`FNLT` constraints, and optional deadlines (including negative float detection), with `'total' | 'free' | 'both'` bar overlays, tooltip display, built-in `'totalFloat'` / `'freeFloat'` grid columns, and `getTaskFloats()` / `getTaskFloat()` APIs.
 - 📍 **Markers**: Place labeled triangle marker indicators on individual row timelines.
 - 🗺️ **Overview Minimap**: Floating bird's-eye canvas preview of the entire chart, interactive pan & scroll synchronization, click-to-jump, drag-to-move, edge drag-resizing, opacity slider, and collapsible window state.
 - 📊 **Task Progress Management**:
@@ -1069,6 +1071,100 @@ chart.addEventListener('task-deadline-change', (e) => {
   const { task, deadline, originalDeadline } = e.detail
   console.log(`Task ${task.name} deadline changed:`, originalDeadline, '->', deadline)
 })
+```
+
+### Timeline Time Ranges (`calendar.timeRanges`)
+
+Highlight date spans across the full timeline height—such as sprints, integration test windows, or release freezes—with customizable colors, dashed/solid borders, hatched or built-in SVG patterns, sticky header/body labels, minimap rendering, and interactive click events.
+
+```javascript
+const option = {
+  calendar: {
+    start: new Date('2026-04-01'),
+    end: new Date('2026-04-30'),
+    pxPerDay: 40,
+    timeRanges: [
+      {
+        id: 'sprint-1',
+        name: 'Sprint 1',
+        start: new Date('2026-04-01'),
+        end: new Date('2026-04-11'),
+        color: 'rgba(59, 130, 246, 0.08)',
+        borderColor: 'rgba(59, 130, 246, 0.45)',
+        interactive: true,
+      },
+      {
+        id: 'freeze',
+        name: 'Release Freeze',
+        start: new Date('2026-04-25'),
+        end: new Date('2026-04-30'),
+        color: 'rgba(239, 68, 68, 0.1)',
+        borderColor: '#ef4444',
+        pattern: 'hatched',
+        labelPosition: 'both', // 'header' (default) | 'body-top' | 'both' | 'none'
+        interactive: true,
+      },
+    ],
+  },
+}
+
+chart.addEventListener('time-range-click', (e) => {
+  console.log('Clicked time range:', e.detail.timeRange.name)
+})
+```
+
+### Progress Line (Inazuma Line / `option.progressLine`)
+
+Plot a zigzag progress line anchored at a base date (defaults to `currentTime`) to visualize behind-schedule (bending left) and ahead-of-schedule (bending right) tasks across the entire chart. Supports working-day progress points, WBS collapsed parent aggregation, multiple comparison series (`lines`), vertical virtual scrolling, minimap overlay, and `getProgressLineReport()`.
+
+```javascript
+const option = {
+  progressLine: {
+    enabled: true,
+    baseDate: new Date('2026-04-15'),
+    colorByStatus: true, // Color nodes red when behind, green when ahead
+    showBaseLine: true, // Show vertical dashed reference line at baseDate
+    useWorkingDays: true, // Follow calendarMode working-day rules
+    // Optional: compare multiple dates simultaneously
+    // lines: [
+    //   { id: 'last-week', label: 'Last Week', baseDate: new Date('2026-04-08'), strokeDasharray: '4 4', color: '#94a3b8' },
+    //   { id: 'this-week', label: 'This Week', baseDate: new Date('2026-04-15'), color: '#ef4444' },
+    // ],
+  },
+}
+
+const report = chart.getProgressLineReport()
+console.log('Behind tasks:', report?.summary.behindCount, 'Max delay:', report?.summary.maxDelayDays)
+```
+
+### Schedule Float / Slack (`option.float` & `'totalFloat'` / `'freeFloat'` Grid Columns)
+
+Run a full CPM forward & backward pass to compute **Total Float** and **Free Float** (supporting `FS`/`SS`/`FF`/`SF` dependencies, lag, working-day calendars, `SNET`/`FNLT` constraints, deadlines, and negative float). Render float bars right after task bars and display numeric values in built-in `'totalFloat'` / `'freeFloat'` grid columns and tooltips.
+
+```javascript
+const option = {
+  float: {
+    enabled: true,
+    mode: 'both', // 'total' (default) | 'free' | 'both'
+    showLabel: true, // Show '+3d' / '-2d' badges
+    showTooltip: true, // Include Total/Free float in task tooltips
+    respectConstraints: true, // Include SNET/FNLT constraints (default: true)
+    respectDeadlines: false, // Optionally cap Late Finish at task.deadline
+  },
+  grid: {
+    enabled: true,
+    columns: [
+      { id: 'wbs' },
+      { id: 'name' },
+      { id: 'totalFloat' },
+      { id: 'freeFloat' },
+    ],
+  },
+}
+
+const floatResult = chart.getTaskFloats()
+const taskFloat = chart.getTaskFloat('task-1')
+console.log(taskFloat?.totalFloatDays, taskFloat?.freeFloatDays)
 ```
 
 ### Multi-Column Data Grid (WBS Table & Inline Editing)

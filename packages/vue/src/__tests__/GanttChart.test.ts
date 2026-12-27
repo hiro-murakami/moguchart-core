@@ -231,4 +231,67 @@ describe('GanttChart (Vue 3 Wrapper)', () => {
     expect(wrapper.emitted('task-create')).toBeTruthy()
     expect(wrapper.emitted('task-create')![0][0]).toEqual(createDetail)
   })
+
+  it('exposes float and progress-line methods and emits time-range-click / progress-line-point-click', () => {
+    const wrapper = mount(GanttChart, {
+      props: {
+        rows: sampleRows,
+        option: {
+          ...sampleOption,
+          float: { enabled: true, includeIndependentTasks: true },
+          progressLine: { enabled: true, baseDate: new Date('2026-04-05') },
+        },
+      },
+    })
+
+    const vm = wrapper.vm as unknown as GanttChartInstance
+    expect(typeof vm.getTaskFloats).toBe('function')
+    expect(typeof vm.getTaskFloat).toBe('function')
+    expect(typeof vm.getProgressLineReport).toBe('function')
+    expect(typeof vm.getProgressLineReports).toBe('function')
+    expect(vm.getTaskFloat('task-1')).not.toBeNull()
+    expect(vm.getProgressLineReport()).not.toBeNull()
+
+    const el = wrapper.find('gantt-chart').element as GanttChartElement
+    el.dispatchEvent(
+      new CustomEvent('time-range-click', {
+        detail: {
+          timeRange: {
+            id: 'tr-1',
+            name: 'Sprint 1',
+            start: new Date('2026-04-01'),
+            end: new Date('2026-04-07'),
+          },
+          event: new MouseEvent('click'),
+        },
+        bubbles: true,
+        composed: true,
+      })
+    )
+    expect(wrapper.emitted('time-range-click')).toBeTruthy()
+
+    el.dispatchEvent(
+      new CustomEvent('progress-line-point-click', {
+        detail: {
+          lineId: 'default',
+          baseDate: new Date('2026-04-05'),
+          point: {
+            rowId: 'row-1',
+            taskId: 'task-1',
+            taskName: 'First Task',
+            x: 100,
+            y: 20,
+            progressDate: new Date('2026-04-03'),
+            varianceDays: -2,
+            status: 'behind',
+            progress: 20,
+          },
+          event: new MouseEvent('click'),
+        },
+        bubbles: true,
+        composed: true,
+      })
+    )
+    expect(wrapper.emitted('progress-line-point-click')).toBeTruthy()
+  })
 })

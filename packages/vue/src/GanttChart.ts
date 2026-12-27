@@ -54,6 +54,8 @@ import {
   type RowsChangeEventDetail,
   type CalendarRangeChangeEventDetail,
   type FilterChangeEventDetail,
+  type TimeRangeClickEventDetail,
+  type ProgressLinePointClickEventDetail,
   type GanttSemanticZoomScale,
   type IHistoryManager,
 } from '@mogura/moguchart-core'
@@ -140,6 +142,9 @@ export const ganttChartEmits = {
   'rows-change': (_detail: RowsChangeEventDetail, _e: CustomEvent<RowsChangeEventDetail>) => true,
   'calendar-range-change': (_detail: CalendarRangeChangeEventDetail, _e: CustomEvent<CalendarRangeChangeEventDetail>) => true,
   'filter-change': (_detail: FilterChangeEventDetail, _e: CustomEvent<FilterChangeEventDetail>) => true,
+  'time-range-click': (_detail: TimeRangeClickEventDetail, _e: CustomEvent<TimeRangeClickEventDetail>) => true,
+  'time-range-contextmenu': (_detail: TimeRangeClickEventDetail, _e: CustomEvent<TimeRangeClickEventDetail>) => true,
+  'progress-line-point-click': (_detail: ProgressLinePointClickEventDetail, _e: CustomEvent<ProgressLinePointClickEventDetail>) => true,
 }
 
 /**
@@ -340,6 +345,10 @@ export const GanttChart = defineComponent({
       moveGridCellSelection: (...args: Parameters<GanttChartElement['moveGridCellSelection']>) => elRef.value?.moveGridCellSelection(...args) ?? false,
       copySelectedCellsToTsv: () => elRef.value?.copySelectedCellsToTsv() ?? '',
       pasteTsvToCells: (...args: Parameters<GanttChartElement['pasteTsvToCells']>) => elRef.value?.pasteTsvToCells(...args) ?? 0,
+      getTaskFloats: () => elRef.value?.getTaskFloats(),
+      getTaskFloat: (...args: Parameters<GanttChartElement['getTaskFloat']>) => elRef.value?.getTaskFloat(...args) ?? null,
+      getProgressLineReport: (...args: Parameters<GanttChartElement['getProgressLineReport']>) => elRef.value?.getProgressLineReport(...args) ?? null,
+      getProgressLineReports: () => elRef.value?.getProgressLineReports() ?? [],
     }
 
     expose(publicMethods)
@@ -413,6 +422,10 @@ export interface GanttChartPublicApi {
   moveGridCellSelection: GanttChartElement['moveGridCellSelection']
   copySelectedCellsToTsv: GanttChartElement['copySelectedCellsToTsv']
   pasteTsvToCells: GanttChartElement['pasteTsvToCells']
+  getTaskFloats: GanttChartElement['getTaskFloats']
+  getTaskFloat: GanttChartElement['getTaskFloat']
+  getProgressLineReport: GanttChartElement['getProgressLineReport']
+  getProgressLineReports: GanttChartElement['getProgressLineReports']
   /** コンポーネントのルートDOM要素 */
   $el?: HTMLElement
 }

@@ -6,8 +6,11 @@ import type {
   MinimapCollapseEventDetail,
   MinimapMoveEventDetail,
   MinimapResizeEventDetail,
+  ProgressLineReport,
 } from '../core/types.js'
+import type { ResolvedProgressLineSeries } from '../core/progress-line.js'
 import { calculateTaskLanes, dateToX, getThemeColors } from '../core/utils.js'
+import { resolveVisibleTimeRanges } from '../core/time-ranges.js'
 import { DEFAULT_BAR_HEIGHT, DEFAULT_BAR_MARGIN } from '../core/constants.js'
 
 /**
@@ -47,6 +50,10 @@ export class GanttMinimapElement extends LitElement {
   @property({ type: Number }) calendarHeight = 0
   @property({ type: Number }) rowHeaderWidth = 0
   @property({ type: Object }) currentTime = new Date()
+  @property({ attribute: false }) progressLineItems?: Array<{
+    series: ResolvedProgressLineSeries
+    report: ProgressLineReport
+  }>
   @property({ attribute: false }) precomputedLayouts?: Array<{
     laneResult?: { tasksRef?: unknown; tasksWithLanes: any[]; laneCount: number }
   }>
@@ -589,7 +596,8 @@ export class GanttMinimapElement extends LitElement {
         changedProperties.has('isCollapsed') ||
         changedProperties.has('customWidth') ||
         changedProperties.has('customHeight') ||
-        changedProperties.has('precomputedLayouts')
+        changedProperties.has('precomputedLayouts') ||
+        changedProperties.has('progressLineItems')
       if (needsCanvasRedraw) {
         this.renderCanvas()
         this._hasRenderedCanvas = true
@@ -988,6 +996,35 @@ export class GanttMinimapElement extends LitElement {
       ctx.fillRect(0, 0, width, calHeightMini)
     }
 
+    // タイムライン期間ハイライト（Time Ranges）の背景帯描画（タスクバーより奥）
+    if (
+      this.option?.minimap?.showTimeRanges !== false &&
+      this.option?.calendar?.timeRanges &&
+      this.option.calendar.timeRanges.length > 0 &&
+      this.option.calendar.start &&
+      this.option.calendar.end
+    ) {
+      const resolvedRanges = resolveVisibleTimeRanges(
+        this.option.calendar.timeRanges,
+        this.option.calendar.start,
+        this.option.calendar.end,
+        this.option.calendar.pxPerDay ?? 30,
+        this.option.calendar.pxPerMonth,
+        0,
+        Number.POSITIVE_INFINITY,
+        true,
+      )
+      for (const item of resolvedRanges) {
+        const rx = item.left * scaleX
+        const rw = Math.max(item.width * scaleX, 1)
+        ctx.fillStyle =
+          item.range.color ??
+          colors.timeRangeBg ??
+          (this.theme === 'dark' ? 'rgba(96, 165, 250, 0.16)' : 'rgba(59, 130, 246, 0.12)')
+        ctx.fillRect(rx, calHeightMini, rw, Math.max(0, height - calHeightMini))
+      }
+    }
+
     // 行グリッドラインおよびタスク描画
     const showHidden = Boolean(this.option?.showHiddenRows)
     const displayRows = showHidden ? this.rows : this.rows.filter((r) => r.visible !== false)
@@ -1179,6 +1216,27 @@ export class GanttMinimapElement extends LitElement {
         ctx.lineTo(msX, height)
         ctx.stroke()
         ctx.setLineDash([])
+      }
+    }
+
+    // イナズマ線（進捗線）の描画
+    if (
+      this.option?.minimap?.showProgressLine !== false &&
+      this.progressLineItems &&
+      this.progressLineItems.length > 0
+    ) {
+      for (const { series, report } of this.progressLineItems) {
+        const baseMiniX = report.baseX * scaleX
+        ctx.strokeStyle = series.color ?? colors.progressLine ?? '#ef4444'
+        ctx.lineWidth = 1.2
+        ctx.beginPath()
+        ctx.moveTo(baseMiniX, calHeightMini)
+        for (let i = 0; i < report.points.length; i++) {
+          const pt = report.points[i]
+          ctx.lineTo(pt.x * scaleX, (this.calendarHeight + pt.y) * scaleY)
+        }
+        ctx.lineTo(baseMiniX, height)
+        ctx.stroke()
       }
     }
 

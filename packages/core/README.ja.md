@@ -51,7 +51,9 @@ Vue, React, Angular, Svelte など、どのフレームワークでも動作す�
   - 週の始まり曜日の設定
   - ロケール対応（日本語・英語、カスタムロケールも可能）
 - 🔤 **フォントサイズ倍率 (`fontScale`)**: `fontScale` オプションや CSS 変数 `--moguchart-font-scale` でチャート全体のフォントサイズを一括スケーリング。カレンダーヘッダーやタスクバーだけでなく、WBSツリートグルボタンやスペーサーの寸法も連動し、高DPIや高密度表示に最適化
-- 🏁 **マイルストーン**: チャート全体の縦線＋バッジ表示（`calendar.milestones`）に加え、各行のタイムライン上にひし形（ダイヤモンド）シンボルとして描画・依存関係接続できるタスクレベルのマイルストーン（`task.type: 'milestone'`, `bar.milestoneColor`）に対応
+- 🏁 **マイルストーン ＆ 期間ハイライト (`calendar.timeRanges`)**: チャート全体の縦線＋バッジ表示（`calendar.milestones`）、行内のひし形マイルストーンタスク（`task.type: 'milestone'`）に加え、スプリント期間やリリースフリーズなどを帯表示する **タイムライン期間ハイライト (`calendar.timeRanges`)**（斜線ハッチング／SVGパターン、ヘッダー追従ラベル、ミニマップ連動、`time-range-click` イベント）に対応
+- ⚡ **イナズマ線（進捗線 / `option.progressLine`）**: 基準日に対して遅れているタスクを左へ、先行しているタスクを右へ折れ線で結ぶイナズマ線を描画。営業日ベースの進捗点計算、WBS 折りたたみ親行の自動集約、複数基準日の比較重ね描き（`lines`）、縦仮想スクロール最適化、頂点ツールチップ＆クリックイベント、`getProgressLineReport()` 集計 API をサポート
+- 📏 **フロート／スラック計算＆可視化 (`option.float` / `'totalFloat'`・`'freeFloat'` 列)**: CPM の前方・後方パスにより `FS`/`SS`/`FF`/`SF` 依存関係＋ラグ・営業日カレンダー・`SNET`/`FNLT` 制約・期限を考慮した **Total Float（全余裕）** と **Free Float（自由余裕）**（負のフロート含む）を算出。タイムライン上のフロートバー（`'total' | 'free' | 'both'`）、ツールチップ、グリッド標準列（`'totalFloat'` / `'freeFloat'`）、および `getTaskFloats()` / `getTaskFloat()` API に対応
 - 📍 **マーカー**: 行のタイムライン上に三角形アイコンとラベルで目印を表示
 - 🗺️ **ミニマップ（Overview Minimap）**: チャート全体の鳥瞰プレビュー表示、ドラッグによるスクロール同期・パン操作、クリックジャンプ、ドラッグ移動・リサイズ、折りたたみ対応
 - 📊 **タスク進捗管理**:
@@ -1047,6 +1049,100 @@ chart.addEventListener('task-deadline-change', (e) => {
   const { task, deadline, originalDeadline } = e.detail
   console.log(`タスク ${task.name} の期限が変更されました:`, originalDeadline, '->', deadline)
 })
+```
+
+### タイムライン期間ハイライト（Time Ranges / `calendar.timeRanges`）
+
+スプリント期間・結合テスト期間・リリースフリーズなど、開始〜終了を持つ期間帯をタイムライン全体（タスクバーより背面）およびカレンダーヘッダー・ミニマップに描画できます。斜線ハッチング（`pattern: 'hatched'`）や既存 SVG パターン、ヘッダー追従ラベル、インタラクティブなクリックイベント（`time-range-click`）に対応しています。
+
+```javascript
+const option = {
+  calendar: {
+    start: new Date('2026-04-01'),
+    end: new Date('2026-04-30'),
+    pxPerDay: 40,
+    timeRanges: [
+      {
+        id: 'sprint-1',
+        name: 'スプリント1',
+        start: new Date('2026-04-01'),
+        end: new Date('2026-04-11'),
+        color: 'rgba(59, 130, 246, 0.08)',
+        borderColor: 'rgba(59, 130, 246, 0.45)',
+        interactive: true,
+      },
+      {
+        id: 'freeze',
+        name: 'リリースフリーズ',
+        start: new Date('2026-04-25'),
+        end: new Date('2026-04-30'),
+        color: 'rgba(239, 68, 68, 0.1)',
+        borderColor: '#ef4444',
+        pattern: 'hatched',
+        labelPosition: 'both', // 'header' (デフォルト) | 'body-top' | 'both' | 'none'
+        interactive: true,
+      },
+    ],
+  },
+}
+
+chart.addEventListener('time-range-click', (e) => {
+  console.log('クリックされた期間帯:', e.detail.timeRange.name)
+})
+```
+
+### イナズマ線（進捗線 / `option.progressLine`）
+
+基準日（デフォルトは現在日時）を基準軸とし、各タスクの進捗率に応じた進捗点を折れ線で結ぶことで、プロジェクト全体の遅延（左へ屈曲）・先行（右へ屈曲）を一目で把握できます。営業日モード連動、WBS 折りたたみ親行の自動集約、`lines` 配列による複数基準日の重ね描き比較、縦仮想スクロール最適化、ミニマップ描画、および集計 API（`getProgressLineReport()`）を備えています。
+
+```javascript
+const option = {
+  progressLine: {
+    enabled: true,
+    baseDate: new Date('2026-04-15'),
+    colorByStatus: true, // 遅延頂点を赤系、先行頂点を緑系で色分け
+    showBaseLine: true, // 基準日の垂直破線ガイドを表示
+    useWorkingDays: true, // calendarMode の営業日設定を反映
+    // 複数基準日の重ね描き比較も可能
+    // lines: [
+    //   { id: 'last-week', label: '先週', baseDate: new Date('2026-04-08'), strokeDasharray: '4 4', color: '#94a3b8' },
+    //   { id: 'this-week', label: '今週', baseDate: new Date('2026-04-15'), color: '#ef4444' },
+    // ],
+  },
+}
+
+const report = chart.getProgressLineReport()
+console.log('遅延タスク数:', report?.summary.behindCount, '最大遅延:', report?.summary.maxDelayDays)
+```
+
+### フロート／スラック計算＆可視化（`option.float` ＆ `'totalFloat'` / `'freeFloat'` 列）
+
+CPM（Critical Path Method）の前方パス・後方パスにより、4種の依存関係（`FS`/`SS`/`FF`/`SF`）＋ラグ・営業日カレンダー・`SNET`/`FNLT` 制約・期限を考慮した **Total Float（全余裕）** および **Free Float（自由余裕）** を自動算出します。タイムライン上のフロートバー表示に加え、マルチカラムグリッド標準列（`'totalFloat'` / `'freeFloat'`）やツールチップ、パブリック API（`getTaskFloats()` / `getTaskFloat()`）から参照できます。
+
+```javascript
+const option = {
+  float: {
+    enabled: true,
+    mode: 'both', // 'total' (デフォルト) | 'free' | 'both'
+    showLabel: true, // バー右端に '+3d' / '-2d' ラベルを表示
+    showTooltip: true, // タスクツールチップに余裕日数を表示
+    respectConstraints: true, // SNET/FNLT 制約を計算に反映 (デフォルト: true)
+    respectDeadlines: false, // true で task.deadline を最遅終了上限に反映
+  },
+  grid: {
+    enabled: true,
+    columns: [
+      { id: 'wbs' },
+      { id: 'name' },
+      { id: 'totalFloat' },
+      { id: 'freeFloat' },
+    ],
+  },
+}
+
+const floatResult = chart.getTaskFloats()
+const taskFloat = chart.getTaskFloat('task-1')
+console.log('全余裕:', taskFloat?.totalFloatDays, '自由余裕:', taskFloat?.freeFloatDays)
 ```
 
 ### マルチカラムデータグリッド（WBSテーブル ＆ インライン編集）

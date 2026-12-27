@@ -302,6 +302,53 @@ export interface GanttChartMilestone {
 }
 
 /**
+ * タイムライン期間ハイライト（Time Ranges / スパン帯）のラベル表示位置
+ */
+export type GanttTimeRangeLabelPosition = 'header' | 'body-top' | 'both' | 'none'
+
+/**
+ * タイムライン期間ハイライト（Time Ranges / スパン帯）の定義
+ */
+export interface GanttChartTimeRange {
+  /** 一意な識別子 */
+  id: string
+  /** 帯に表示するラベル名（省略可） */
+  name?: string
+  /** 開始日時 */
+  start: Date
+  /** 終了日時（start >= end の場合は描画しない） */
+  end: Date
+  /** 帯の背景色（CSSカラー。未指定時は theme.timeRangeBg） */
+  color?: string
+  /** 左右境界線の色（CSSカラー。未指定時は theme.timeRangeBorder） */
+  borderColor?: string
+  /** 左右境界線のスタイル（デフォルト: 'dashed'） */
+  borderStyle?: 'solid' | 'dashed' | 'none'
+  /** ラベル文字色（CSSカラー。未指定時は borderColor または theme.timeRangeText） */
+  textColor?: string
+  /** 背景パターン（'none' | 'hatched' | GanttTaskPattern。デフォルト: 'none'） */
+  pattern?: 'none' | 'hatched' | GanttTaskPattern
+  /** ラベル表示位置（デフォルト: 'header'） */
+  labelPosition?: GanttTimeRangeLabelPosition
+  /** インタラクティブ操作（ホバー強調・クリックイベント発火）を有効にするか（デフォルト: false） */
+  interactive?: boolean
+  /** 追加インラインCSSスタイル（sanitizeInlineStyle 適用） */
+  style?: string
+  /** 任意の付帯メタデータ */
+  meta?: Record<string, unknown>
+}
+
+/**
+ * タイムライン期間ハイライト（Time Range）のクリック／右クリックイベント詳細
+ */
+export interface TimeRangeClickEventDetail {
+  /** 対象の期間ハイライト定義 */
+  timeRange: GanttChartTimeRange
+  /** 元のマウスイベント */
+  event: MouseEvent
+}
+
+/**
  * カレンダー期間の自動拡張オプション
  */
 export interface GanttCalendarAutoExtendOption {
@@ -367,6 +414,8 @@ export interface GanttChartOptionCalendar {
   monthTextAlign?: 'left' | 'center' | 'right'
   /** マイルストーンの配列 */
   milestones?: GanttChartMilestone[]
+  /** タイムライン期間ハイライト（Time Ranges / スパン帯）の配列 */
+  timeRanges?: GanttChartTimeRange[]
   /** マウスカーソル位置の縦罫線を表示するかどうか */
   showCursorLine?: boolean
   /** カーソル縦罫線の色 (CSS color string)。デフォルト: 現在時刻線と同色 */
@@ -523,6 +572,8 @@ export interface GanttChartOptionCustomRendering {
   chartBackground?: (context: ChartBackgroundCellContext) => string | unknown
   /** 行ヘッダーのツールチップコンテンツをレンダリングする関数。マウスホバー時に呼ばれる */
   rowHeaderTooltip?: (row: GanttRow) => string | HTMLElement | unknown
+  /** タイムライン期間ハイライト（Time Range）のラベルをレンダリングする関数 */
+  timeRangeLabel?: (range: GanttChartTimeRange) => string | HTMLElement | unknown
 }
 
 /**
@@ -668,6 +719,229 @@ export interface GanttChartOption {
   touch?: GanttChartOptionTouch
   /** タイムライン上での新規タスク作成に関する設定 */
   taskCreation?: boolean | GanttChartOptionTaskCreation
+  /** イナズマ線（進捗線 / Progress Line）に関する設定 */
+  progressLine?: GanttChartOptionProgressLine
+  /** フロート／スラック（Total Float / Free Float）の計算・可視化に関する設定 */
+  float?: GanttChartOptionFloat
+}
+
+/**
+ * イナズマ線（進捗線）の個別頂点ステータス
+ */
+export type ProgressLinePointStatus = 'behind' | 'ahead' | 'on-track' | 'skipped'
+
+/**
+ * イナズマ線（進捗線）の1系列分の設定（複数基準日の重ね描きに対応）
+ */
+export interface GanttProgressLineSeries {
+  /** 識別子（複数本描画時にレポート取得などで使用） */
+  id?: string
+  /** ラベル名（例: '今週', '先週'） */
+  label?: string
+  /** 基準日時（未指定時は chart.currentTime） */
+  baseDate?: Date
+  /** 折れ線の基本色（CSSカラー。未指定時は theme.progressLine） */
+  color?: string
+  /** 遅延頂点・強調色（colorByStatus: true 時に使用） */
+  behindColor?: string
+  /** 先行頂点・強調色（colorByStatus: true 時に使用） */
+  aheadColor?: string
+  /** 基準日の垂直ガイド線色（CSSカラー。未指定時は theme.progressLineBase） */
+  baseLineColor?: string
+  /** 線の太さ (px。デフォルト: 2) */
+  strokeWidth?: number
+  /** 破線パターン (SVG stroke-dasharray。例: '6 4') */
+  strokeDasharray?: string
+  /** 屈曲頂点マーカーの半径 (px。デフォルト: 3.5。0で非表示) */
+  pointRadius?: number
+}
+
+/**
+ * イナズマ線（進捗線 / Progress Line）の全体設定オプション
+ */
+export interface GanttChartOptionProgressLine extends GanttProgressLineSeries {
+  /** イナズマ線を有効にするか（デフォルト: false） */
+  enabled?: boolean
+  /** 複数基準日のイナズマ線を重ね描きする系列配列（指定時は単体設定より優先） */
+  lines?: GanttProgressLineSeries[]
+  /** 基準日時を当日 00:00 に揃えるか（デフォルト: true） */
+  alignToDayStart?: boolean
+  /** 基準日の垂直ガイド線（破線）を表示するか（デフォルト: true） */
+  showBaseLine?: boolean
+  /** 遅延・先行に応じて頂点マーカーの色を分けるか（デフォルト: true） */
+  colorByStatus?: boolean
+  /** 進捗点計算に calendarMode の営業日設定を反映するか（デフォルト: true） */
+  useWorkingDays?: boolean
+  /** 完了済みタスク（progress >= 100）で基準日以降に終了するものを先行として右へ屈曲させるか（デフォルト: true） */
+  bendFutureCompleted?: boolean
+  /** 展開中のサマリー行にも屈曲点を打つか（デフォルト: false） */
+  includeSummaryRows?: boolean
+  /** 折りたたまれた親行に対して子孫集計進捗で屈曲点を打つか（デフォルト: true） */
+  aggregateCollapsedParents?: boolean
+  /** フィルタ非一致（dim表示）タスクをスキップして基準線直進にするか（デフォルト: true） */
+  skipFilteredOut?: boolean
+  /** 頂点ホバー時に進捗差異ツールチップを表示するか（デフォルト: true） */
+  showTooltip?: boolean
+}
+
+/**
+ * イナズマ線の個別頂点データ
+ */
+export interface ProgressLinePoint {
+  /** 行ID */
+  rowId: string
+  /** タスクID（空行・スキップ行の場合は null） */
+  taskId: string | null
+  /** タスク名（または行名） */
+  taskName: string
+  /** 頂点の X 座標（タイムライン基準、labelWidth を含まない） */
+  x: number
+  /** 頂点の Y 座標（タイムライン上端基準） */
+  y: number
+  /** 算出された進捗点の日時 */
+  progressDate: Date
+  /** 基準日との差異日数（負: 遅延、正: 先行、0: 予定通り） */
+  varianceDays: number
+  /** 営業日換算の差異日数（営業日モード時） */
+  varianceWorkingDays?: number
+  /** 判定ステータス */
+  status: ProgressLinePointStatus
+  /** タスクの進捗率 (0〜100) */
+  progress: number
+}
+
+/**
+ * イナズマ線1系列の計算結果・集計レポート
+ */
+export interface ProgressLineReport {
+  /** 系列ID */
+  id: string
+  /** 系列ラベル */
+  label?: string
+  /** 計算に使用した基準日時 */
+  baseDate: Date
+  /** 基準日時の X 座標（タイムライン基準） */
+  baseX: number
+  /** Y座標昇順の頂点リスト */
+  points: ProgressLinePoint[]
+  /** 進捗状況の集計サマリー */
+  summary: {
+    /** 評価対象となったタスク数（skipped 以外） */
+    evaluatedCount: number
+    /** 遅延タスク数 */
+    behindCount: number
+    /** 先行タスク数 */
+    aheadCount: number
+    /** 予定通りタスク数 */
+    onTrackCount: number
+    /** 最大遅延日数（正数、遅延なし時は 0） */
+    maxDelayDays: number
+    /** 評価対象タスクの平均差異日数（負: 遅延傾向、正: 先行傾向） */
+    averageVarianceDays: number
+  }
+}
+
+/**
+ * イナズマ線の頂点クリックイベント詳細
+ */
+export interface ProgressLinePointClickEventDetail {
+  /** 対象の系列ID */
+  lineId: string
+  /** 対象の系列ラベル */
+  lineLabel?: string
+  /** 基準日時 */
+  baseDate: Date
+  /** クリックされた頂点情報 */
+  point: ProgressLinePoint
+  /** 元のマウスイベント */
+  event: MouseEvent
+}
+
+/**
+ * フロート／スラックの表示モード
+ */
+export type GanttFloatDisplayMode = 'total' | 'free' | 'both'
+
+/**
+ * タスクごとの CPM フロート／スラック計算結果
+ */
+export interface TaskFloatInfo {
+  /** 対象タスクID */
+  taskId: string
+  /** 最早開始時刻 (ms) */
+  earlyStartMs: number
+  /** 最早終了時刻 (ms) */
+  earlyFinishMs: number
+  /** 最遅開始時刻 (ms) */
+  lateStartMs: number
+  /** 最遅終了時刻 (ms) */
+  lateFinishMs: number
+  /** トータルフロート（全余裕、ms。負値はスケジュール超過） */
+  totalFloatMs: number
+  /** フリーフロート（自由余裕、ms。常に totalFloatMs 以下） */
+  freeFloatMs: number
+  /** カレンダー日数換算のトータルフロート */
+  totalFloatDays: number
+  /** カレンダー日数換算のフリーフロート */
+  freeFloatDays: number
+  /** 営業日換算のトータルフロート（営業日モード時） */
+  totalFloatWorkingDays?: number
+  /** 営業日換算のフリーフロート（営業日モード時） */
+  freeFloatWorkingDays?: number
+  /** トータルフロート終端日時（バー可視化終端） */
+  totalFloatEndDate: Date
+  /** フリーフロート終端日時（バー可視化終端） */
+  freeFloatEndDate: Date
+  /** クリティカル（totalFloatMs <= threshold）か */
+  isCritical: boolean
+  /** 負のフロート（制約・期限超過）か */
+  isNegative: boolean
+  /** 依存関係グラフまたは制約・期限に接続されているタスクか */
+  isConnected: boolean
+}
+
+/**
+ * プロジェクト全体の CPM フロート計算結果
+ */
+export interface ScheduleFloatResult {
+  /** タスクID -> TaskFloatInfo のマップ */
+  floats: Map<string, TaskFloatInfo>
+  /** クリティカルパス上（totalFloatMs <= threshold）のタスクID集合 */
+  criticalTaskIds: Set<string>
+  /** プロジェクト全体の完了時刻 (ms) */
+  projectEndMs: number
+  /** 循環依存が検出されたか */
+  hasCycle: boolean
+  /** 循環依存により計算対象外となったタスクID集合 */
+  cyclicTaskIds: Set<string>
+}
+
+/**
+ * フロート／スラック計算・可視化オプション
+ */
+export interface GanttChartOptionFloat {
+  /** フロートバーの可視化を有効にするか（デフォルト: false） */
+  enabled?: boolean
+  /** 可視化モード（'total' | 'free' | 'both'。デフォルト: 'total'） */
+  mode?: GanttFloatDisplayMode
+  /** 依存関係・制約のない独立タスクにもフロートを表示・計上するか（デフォルト: false） */
+  includeIndependentTasks?: boolean
+  /** SNET / FNLT 制約を計算に反映するか（デフォルト: true） */
+  respectConstraints?: boolean
+  /** task.deadline を最遅終了（LF）上限に反映するか（デフォルト: false） */
+  respectDeadlines?: boolean
+  /** プロジェクト全体の目標完了日（未指定時は全タスクの最大 EF） */
+  projectEndDate?: Date
+  /** Total Float バーの色（CSSカラー） */
+  totalFloatColor?: string
+  /** Free Float バーの色（CSSカラー） */
+  freeFloatColor?: string
+  /** 負のフロート強調色（CSSカラー。デフォルト: '#ef4444'） */
+  negativeFloatColor?: string
+  /** フロートバー終端に余裕日数ラベル（例: '+3d'）を表示するか（デフォルト: false） */
+  showLabel?: boolean
+  /** タスクツールチップにフロート情報を表示するか（デフォルト: true） */
+  showTooltip?: boolean
 }
 
 /**
@@ -953,6 +1227,10 @@ export interface GanttChartOptionMinimap {
   collapsed?: boolean
   /** マイルストーンを表示するかどうか (デフォルト: true) */
   showMilestones?: boolean
+  /** タイムライン期間ハイライト（Time Ranges）を表示するかどうか (デフォルト: true) */
+  showTimeRanges?: boolean
+  /** イナズマ線（進捗線）を表示するかどうか (デフォルト: true) */
+  showProgressLine?: boolean
   /** 現在時刻線を表示するかどうか (デフォルト: true) */
   showCurrentTime?: boolean
   /** ミニマップの初期位置（親要素に対する右下基準の座標 px） */
@@ -1258,6 +1536,26 @@ export interface ThemeColorPalette {
   selectionMarqueeBorder?: string
   /** 矩形範囲選択背景の色 (オプション) */
   selectionMarqueeBg?: string
+  /** タイムライン期間ハイライト（Time Ranges）の背景色 (オプション) */
+  timeRangeBg?: string
+  /** タイムライン期間ハイライト（Time Ranges）の境界線色 (オプション) */
+  timeRangeBorder?: string
+  /** タイムライン期間ハイライト（Time Ranges）のラベル文字色 (オプション) */
+  timeRangeText?: string
+  /** イナズマ線（進捗線）の基本色 (オプション) */
+  progressLine?: string
+  /** イナズマ線（進捗線）の遅延色 (オプション) */
+  progressLineBehind?: string
+  /** イナズマ線（進捗線）の先行色 (オプション) */
+  progressLineAhead?: string
+  /** イナズマ線（進捗線）の基準日ガイド線色 (オプション) */
+  progressLineBase?: string
+  /** トータルフロート（全余裕）バーの色 (オプション) */
+  totalFloat?: string
+  /** フリーフロート（自由余裕）バーの色 (オプション) */
+  freeFloat?: string
+  /** 負のフロート（スケジュール超過）強調色 (オプション) */
+  negativeFloat?: string
 }
 
 /**
@@ -1540,6 +1838,8 @@ export type GanttBuiltinColumnId =
   | 'workingDays'
   | 'progress'
   | 'deadline'
+  | 'totalFloat'
+  | 'freeFloat'
 
 /**
  * インラインエディタの種類

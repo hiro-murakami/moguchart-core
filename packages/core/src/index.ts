@@ -25,6 +25,27 @@ export {
   sanitizeInlineStyle,
 } from './core/utils.js'
 export { computeCriticalPath } from './core/critical-path.js'
+export {
+  computeScheduleFloats,
+  computeAllowedFinishMs,
+  type ComputeScheduleFloatsOptions,
+} from './core/float.js'
+export {
+  resolveVisibleTimeRanges,
+  getTimeRangePatternCss,
+  type ResolvedTimeRange,
+} from './core/time-ranges.js'
+export {
+  calculateTaskProgressVariance,
+  resolveProgressLineSeriesList,
+  computeProgressLine,
+  computeAllProgressLines,
+  type TaskProgressVarianceOptions,
+  type TaskProgressVarianceResult,
+  type ProgressLineRowLayout,
+  type ProgressLineCalendarContext,
+  type ResolvedProgressLineSeries,
+} from './core/progress-line.js'
 export * from './core/auto-schedule.js'
 export {
   extractTaskConstraint,

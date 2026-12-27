@@ -122,6 +122,17 @@ export interface DemoTexts {
   sectionProgress: string
   sectionBaseline: string
   sectionDeadline: string
+  sectionTimeRanges: string
+  sectionProgressLine: string
+  sectionFloat: string
+  enableTimeRanges: string
+  enableProgressLine: string
+  enableFloat: string
+  floatModeLabel: string
+  showFloatLabel: string
+  timeRangeSprint1: string
+  timeRangeSprint2: string
+  timeRangeFreeze: string
   sectionGrid: string
   sectionSize: string
   oneDay: string
@@ -331,6 +342,17 @@ export const jaTexts: DemoTexts = {
   sectionProgress: '進捗管理',
   sectionBaseline: '予実管理 (Baseline)',
   sectionDeadline: 'デッドライン (Deadline)',
+  sectionTimeRanges: '期間ハイライト (Time Ranges)',
+  sectionProgressLine: 'イナズマ線 (Progress Line)',
+  sectionFloat: 'フロート／スラック (Float)',
+  enableTimeRanges: '期間帯を表示',
+  enableProgressLine: 'イナズマ線を表示',
+  enableFloat: 'フロートバーを表示',
+  floatModeLabel: '表示種別:',
+  showFloatLabel: '余裕日数ラベルを表示',
+  timeRangeSprint1: 'スプリント1',
+  timeRangeSprint2: '結合テスト期間',
+  timeRangeFreeze: 'リリースフリーズ',
   sectionGrid: 'データグリッド',
   sectionSize: 'サイズ設定',
   oneDay: '1日',
@@ -600,6 +622,17 @@ export const enTexts: DemoTexts = {
   sectionProgress: 'Progress Management',
   sectionBaseline: 'Baseline Management',
   sectionDeadline: 'Deadline Management',
+  sectionTimeRanges: 'Time Ranges',
+  sectionProgressLine: 'Progress Line',
+  sectionFloat: 'Float / Slack',
+  enableTimeRanges: 'Show Time Ranges',
+  enableProgressLine: 'Show Progress Line',
+  enableFloat: 'Show Float Bars',
+  floatModeLabel: 'Float Mode:',
+  showFloatLabel: 'Show Float Labels',
+  timeRangeSprint1: 'Sprint 1',
+  timeRangeSprint2: 'Integration Test',
+  timeRangeFreeze: 'Release Freeze',
   sectionGrid: 'Data Grid',
   sectionSize: 'Sizing',
   oneDay: '1 day',

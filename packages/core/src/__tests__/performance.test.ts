@@ -629,7 +629,7 @@ describe('Performance Optimizations & Regression Guards', () => {
 
     chart.option = {
       ...chart.option,
-      dependency: { lineStyle: 'bezier', showArrows: false },
+      dependency: { lineStyle: 'curve', showArrows: false },
     }
     await chart.updateComplete
     const visibleGroupAfter = chart.shadowRoot?.querySelector(
@@ -765,6 +765,7 @@ describe('Performance Optimizations & Regression Guards', () => {
           end: new Date(2026, 0, 9),
           dx: 30,
           dy: 0,
+          mode: 'move',
           isDragging: true,
         },
       }),
@@ -781,6 +782,7 @@ describe('Performance Optimizations & Regression Guards', () => {
           end: new Date(2026, 0, 10),
           dx: 60,
           dy: 0,
+          mode: 'move',
           isDragging: true,
         },
       }),
@@ -793,6 +795,7 @@ describe('Performance Optimizations & Regression Guards', () => {
           end: new Date(2026, 0, 11),
           dx: 90,
           dy: 0,
+          mode: 'move',
           isDragging: true,
         },
       }),
@@ -809,6 +812,7 @@ describe('Performance Optimizations & Regression Guards', () => {
           end: new Date(2026, 0, 11),
           dx: 90,
           dy: 40,
+          mode: 'move',
           isDragging: true,
         },
       }),
@@ -820,7 +824,7 @@ describe('Performance Optimizations & Regression Guards', () => {
     // キャンセル終了でクリーンアップ
     chart.handleTaskUpdate(
       new CustomEvent('task-update', {
-        detail: { ...t1, dy: 0, isDragging: false, isCancel: true },
+        detail: { ...t1, dy: 0, mode: 'move', isDragging: false, isCancel: true },
       }),
     )
     await chart.updateComplete
@@ -1297,5 +1301,71 @@ describe('Performance Optimizations & Regression Guards', () => {
     expect(asc.map((r) => r.id)).toEqual(['s4', 's1', 's3', 's2']) // s1 -> s3 の安定順、空値 s2 は末尾
     const desc = sortGridRowsHierarchically(sortRows, startCol, 'desc')
     expect(desc.map((r) => r.id)).toEqual(['s1', 's3', 's4', 's2']) // 降順でも空値 s2 は末尾、同値 s1 -> s3 維持
+  })
+
+  it('caches float and progress-line computations and invalidates on rows or option changes', async () => {
+    const rows: GanttRow[] = [
+      {
+        id: 'r1',
+        name: 'Task 1',
+        tasks: [
+          {
+            id: 't1',
+            name: 'Task 1',
+            start: new Date(2026, 3, 1),
+            end: new Date(2026, 3, 6),
+            progress: 40,
+          },
+        ],
+      },
+      {
+        id: 'r2',
+        name: 'Task 2',
+        tasks: [
+          {
+            id: 't2',
+            name: 'Task 2',
+            start: new Date(2026, 3, 8),
+            end: new Date(2026, 3, 15),
+            dependencies: ['t1'],
+            progress: 20,
+          },
+        ],
+      },
+    ]
+
+    const chart = new GanttChartElement()
+    chart.rows = rows
+    chart.option = {
+      calendar: { start: new Date(2026, 3, 1), end: new Date(2026, 3, 30), pxPerDay: 30 },
+      float: { enabled: true },
+      progressLine: { enabled: true, baseDate: new Date(2026, 3, 10) },
+    }
+    document.body.appendChild(chart)
+    await chart.updateComplete
+
+    const floatRes1 = chart.getTaskFloats()
+    const floatRes2 = chart.getTaskFloats()
+    expect(floatRes2).toBe(floatRes1) // cache hit returns identical reference
+
+    const plRep1 = chart.getProgressLineReport()
+    const plRep2 = chart.getProgressLineReport()
+    expect(plRep2).toBe(plRep1) // cache hit returns identical reference
+
+    // Change rows reference => cache invalidates
+    chart.rows = [
+      rows[0],
+      {
+        ...rows[1],
+        tasks: [{ ...rows[1].tasks[0], end: new Date(2026, 3, 20) }],
+      },
+    ]
+    await chart.updateComplete
+    const floatRes3 = chart.getTaskFloats()
+    expect(floatRes3).not.toBe(floatRes1)
+    const plRep3 = chart.getProgressLineReport()
+    expect(plRep3).not.toBe(plRep1)
+
+    chart.remove()
   })
 })

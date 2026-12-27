@@ -44,6 +44,8 @@ import {
   type RowsChangeEventDetail,
   type CalendarRangeChangeEventDetail,
   type FilterChangeEventDetail,
+  type TimeRangeClickEventDetail,
+  type ProgressLinePointClickEventDetail,
 } from '@mogura/moguchart-core'
 
 /**
@@ -98,6 +100,9 @@ export const GanttChart = createComponent({
     onRowsChange: 'rows-change' as EventName<CustomEvent<RowsChangeEventDetail>>,
     onCalendarRangeChange: 'calendar-range-change' as EventName<CustomEvent<CalendarRangeChangeEventDetail>>,
     onFilterChange: 'filter-change' as EventName<CustomEvent<FilterChangeEventDetail>>,
+    onTimeRangeClick: 'time-range-click' as EventName<CustomEvent<TimeRangeClickEventDetail>>,
+    onTimeRangeContextMenu: 'time-range-contextmenu' as EventName<CustomEvent<TimeRangeClickEventDetail>>,
+    onProgressLinePointClick: 'progress-line-point-click' as EventName<CustomEvent<ProgressLinePointClickEventDetail>>,
   },
 })
 

@@ -55,6 +55,18 @@ export interface MoguchartLocale {
     constraintSnet?: (dateStr: string) => string
     /** FNLT制約の表示 (例: "制約: 2024/1/20 までに終了 (FNLT)") */
     constraintFnlt?: (dateStr: string) => string
+    /** トータルフロート（全余裕）の表示 (例: "全余裕: 3日") */
+    totalFloat?: (days: number) => string
+    /** フリーフロート（自由余裕）の表示 (例: "自由余裕: 1日") */
+    freeFloat?: (days: number) => string
+    /** トータル・フリーフロート併記表示 (例: "余裕: 全3日 / 自由1日") */
+    floatSummary?: (totalDays: number, freeDays: number) => string
+    /** イナズマ線の遅延表示 (例: "基準日比 -3日遅れ") */
+    progressLineBehind?: (days: number) => string
+    /** イナズマ線の先行表示 (例: "基準日比 +2日先行") */
+    progressLineAhead?: (days: number) => string
+    /** イナズマ線の予定通り表示 (例: "予定通り") */
+    progressLineOnTrack?: string
   }
   /** ドラッグオーバーレイの文字列 */
   dragOverlay: {
@@ -84,6 +96,8 @@ export interface MoguchartLocale {
       workingDays?: string
       progress: string
       deadline?: string
+      totalFloat?: string
+      freeFloat?: string
     }
     /** 固定フッター集計行のラベル (例: "集計" / "Summary") */
     footerLabel?: string
@@ -177,6 +191,12 @@ export const jaLocale: MoguchartLocale = {
     deadlineOnTime: '期限内',
     constraintSnet: (dateStr) => `制約: ${dateStr} 以降に開始 (SNET)`,
     constraintFnlt: (dateStr) => `制約: ${dateStr} までに終了 (FNLT)`,
+    totalFloat: (days) => `全余裕: ${days}日`,
+    freeFloat: (days) => `自由余裕: ${days}日`,
+    floatSummary: (totalDays, freeDays) => `余裕: 全${totalDays}日 / 自由${freeDays}日`,
+    progressLineBehind: (days) => `基準日比 -${days}日遅れ`,
+    progressLineAhead: (days) => `基準日比 +${days}日先行`,
+    progressLineOnTrack: '予定通り',
   },
   dragOverlay: {
     noTitle: 'タイトルなし',
@@ -199,6 +219,8 @@ export const jaLocale: MoguchartLocale = {
       workingDays: '稼働日',
       progress: '進捗率',
       deadline: '期限',
+      totalFloat: '全余裕',
+      freeFloat: '自由余裕',
     },
     footerLabel: '集計',
   },
@@ -279,6 +301,12 @@ export const enLocale: MoguchartLocale = {
     deadlineOnTime: 'On time',
     constraintSnet: (dateStr) => `Constraint: Start ≥ ${dateStr} (SNET)`,
     constraintFnlt: (dateStr) => `Constraint: Finish ≤ ${dateStr} (FNLT)`,
+    totalFloat: (days) => `Total Float: ${days}d`,
+    freeFloat: (days) => `Free Float: ${days}d`,
+    floatSummary: (totalDays, freeDays) => `Float: Total ${totalDays}d / Free ${freeDays}d`,
+    progressLineBehind: (days) => `Behind schedule: -${days}d`,
+    progressLineAhead: (days) => `Ahead of schedule: +${days}d`,
+    progressLineOnTrack: 'On track',
   },
   dragOverlay: {
     noTitle: 'No Title',
@@ -301,6 +329,8 @@ export const enLocale: MoguchartLocale = {
       workingDays: 'Working Days',
       progress: 'Progress',
       deadline: 'Deadline',
+      totalFloat: 'Total Float',
+      freeFloat: 'Free Float',
     },
     footerLabel: 'Summary',
   },

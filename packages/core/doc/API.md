@@ -171,6 +171,10 @@ interface GanttChartOption {
   touch?: GanttChartOptionTouch
   /** Interactive timeline task creation settings */
   taskCreation?: boolean | GanttChartOptionTaskCreation
+  /** Progress line (Inazuma line) configuration */
+  progressLine?: GanttChartOptionProgressLine
+  /** Schedule float / slack (Total Float & Free Float) calculation and visualization settings */
+  float?: GanttChartOptionFloat
   /** Extension plugins */
   plugins?: GanttPlugin[]
 }
@@ -225,6 +229,9 @@ Custom events dispatched by the component.
 | `history-change`         | `HistoryChangeEventDetail`        | Fired when undo/redo availability or history stack state changes.                    |
 | `marker-dblclick`        | `MarkerDblClickEventDetail`       | Fired when a marker is double-clicked.                                               |
 | `marker-contextmenu`     | `MarkerContextMenuEventDetail`    | Fired when a marker is right-clicked. Use for implementing custom context menus.     |
+| `time-range-click`       | `TimeRangeClickEventDetail`       | Fired when an `interactive: true` timeline Time Range label is clicked.              |
+| `time-range-contextmenu` | `TimeRangeClickEventDetail`       | Fired when an `interactive: true` timeline Time Range label is right-clicked.        |
+| `progress-line-point-click` | `ProgressLinePointClickEventDetail` | Fired when a progress line bend vertex marker is clicked.                          |
 
 ## Methods
 
@@ -278,6 +285,10 @@ Public methods that can be called on the component instance.
 | `selectGridCells`         | `(range: GridCellRange \| null) => void`                                                                    | Programmatically selects a grid cell range (or clears selection when `null`).                                                                                                                   |
 | `getSelectedGridCells`    | `() => GridCellRange \| null`                                                                               | Returns the currently selected grid cell range.                                                                                                                                                 |
 | `moveGridCellSelection`   | `(dRow: number, dCol: number, extendRange: boolean, wrapRow?: boolean) => boolean`                          | Moves (or extends when `extendRange: true`) the active grid cell selection by row/column deltas.                                                                                                |
+| `getTaskFloats`           | `() => ScheduleFloatResult`                                                                                 | Returns the cached CPM forward/backward pass result containing Total Float and Free Float for all evaluated tasks.                                                                              |
+| `getTaskFloat`            | `(taskId: string) => TaskFloatInfo \| null`                                                                 | Returns the computed `TaskFloatInfo` for a specific task ID, or `null` if unavailable.                                                                                                          |
+| `getProgressLineReport`   | `(lineId?: string) => ProgressLineReport \| null`                                                           | Returns the computed progress line vertices and delay/ahead summary for the specified series (defaults to the first series).                                                                    |
+| `getProgressLineReports`  | `() => ProgressLineReport[]`                                                                                | Returns computed progress line reports for all configured series.                                                                                                                               |
 | `copySelectedCellsToTsv`  | `() => string`                                                                                              | Converts the currently selected grid cell range into a TSV string (also dispatching `cell-copy`).                                                                                               |
 | `pasteTsvToCells`         | `(tsv: string, targetRowId?: string, targetColumnId?: string) => number`                                    | Pastes a TSV string starting at the target cell (or current selection start) and returns the number of updated cells (recorded in Undo/Redo history).                                           |
 
@@ -3332,4 +3343,115 @@ chart.triggerDependencyDelete('task-1', 'task-2')
 
 // Programmatic auto-scheduling recalculation
 const updatedTaskIds = chart.autoSchedule()
+```
+
+---
+
+## Time Ranges, Progress Line & Schedule Float Types
+
+### GanttChartTimeRange / TimeRangeClickEventDetail
+
+```typescript
+export type GanttTimeRangeLabelPosition = 'header' | 'body-top' | 'both' | 'none'
+
+export interface GanttChartTimeRange {
+  id: string
+  name?: string
+  start: Date
+  end: Date
+  color?: string
+  borderColor?: string
+  borderStyle?: 'solid' | 'dashed' | 'none'
+  textColor?: string
+  pattern?: 'none' | 'hatched' | GanttTaskPattern
+  labelPosition?: GanttTimeRangeLabelPosition
+  interactive?: boolean
+  style?: string
+  meta?: Record<string, unknown>
+}
+
+export interface TimeRangeClickEventDetail {
+  timeRange: GanttChartTimeRange
+  event: MouseEvent
+}
+```
+
+### GanttChartOptionProgressLine / ProgressLineReport
+
+```typescript
+export type ProgressLinePointStatus = 'behind' | 'ahead' | 'on-track' | 'skipped'
+
+export interface GanttProgressLineSeries {
+  id?: string
+  label?: string
+  baseDate?: Date
+  color?: string
+  behindColor?: string
+  aheadColor?: string
+  baseLineColor?: string
+  strokeWidth?: number
+  strokeDasharray?: string
+  pointRadius?: number
+}
+
+export interface GanttChartOptionProgressLine extends GanttProgressLineSeries {
+  enabled?: boolean
+  lines?: GanttProgressLineSeries[]
+  alignToDayStart?: boolean
+  showBaseLine?: boolean
+  colorByStatus?: boolean
+  useWorkingDays?: boolean
+  bendFutureCompleted?: boolean
+  includeSummaryRows?: boolean
+  aggregateCollapsedParents?: boolean
+  skipFilteredOut?: boolean
+  showTooltip?: boolean
+}
+```
+
+### GanttChartOptionFloat / TaskFloatInfo / ScheduleFloatResult
+
+```typescript
+export type GanttFloatDisplayMode = 'total' | 'free' | 'both'
+
+export interface GanttChartOptionFloat {
+  enabled?: boolean
+  mode?: GanttFloatDisplayMode
+  includeIndependentTasks?: boolean
+  respectConstraints?: boolean
+  respectDeadlines?: boolean
+  projectEndDate?: Date
+  totalFloatColor?: string
+  freeFloatColor?: string
+  negativeFloatColor?: string
+  showLabel?: boolean
+  showTooltip?: boolean
+}
+
+export interface TaskFloatInfo {
+  taskId: string
+  earlyStartMs: number
+  earlyFinishMs: number
+  lateStartMs: number
+  lateFinishMs: number
+  totalFloatMs: number
+  freeFloatMs: number
+  totalFloatDays: number
+  freeFloatDays: number
+  totalFloatWorkingDays?: number
+  freeFloatWorkingDays?: number
+  totalFloatEndDate: Date
+  freeFloatEndDate: Date
+  isCritical: boolean
+  isNegative: boolean
+  isConnected: boolean
+}
+
+export interface ScheduleFloatResult {
+  floats: Map<string, TaskFloatInfo>
+  criticalTaskIds: Set<string>
+  projectEndMs: number
+  hasCycle: boolean
+  cyclicTaskIds: Set<string>
+}
 ```

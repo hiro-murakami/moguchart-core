@@ -230,6 +230,11 @@ let enableDeadline = true
 let editableDeadline = true
 let highlightOverdue = true
 let showDeadlineConnector = true
+let enableTimeRanges = true
+let enableProgressLine = false
+let enableFloat = false
+let floatDisplayMode: 'total' | 'free' | 'both' = 'both'
+let showFloatLabels = true
 let enableGrid = false
 let enableGridEdit = true
 let pinLeadingColumns = true
@@ -412,6 +417,9 @@ const applyScenarioPreset = (presetId: ScenarioPresetId) => {
       enableTaskCreation = true
       enableBaseline = false
       enableDeadline = true
+      enableTimeRanges = true
+      enableProgressLine = false
+      enableFloat = false
       showCriticalPath = false
       enableGrid = false
       autoSchedule = true
@@ -426,6 +434,9 @@ const applyScenarioPreset = (presetId: ScenarioPresetId) => {
       enableMarquee = true
       enableBaseline = false
       enableDeadline = true
+      enableTimeRanges = true
+      enableProgressLine = false
+      enableFloat = false
       showCriticalPath = false
       enableGrid = false
       autoSchedule = true
@@ -441,6 +452,11 @@ const applyScenarioPreset = (presetId: ScenarioPresetId) => {
       highlightDelay = true
       enableDeadline = true
       highlightOverdue = true
+      enableTimeRanges = true
+      enableProgressLine = true
+      enableFloat = true
+      floatDisplayMode = 'both'
+      showFloatLabels = true
       showCriticalPath = true
       enableGrid = false
       autoSchedule = true
@@ -454,6 +470,9 @@ const applyScenarioPreset = (presetId: ScenarioPresetId) => {
       enableTaskCreation = true
       enableBaseline = false
       enableDeadline = true
+      enableTimeRanges = true
+      enableProgressLine = false
+      enableFloat = false
       showCriticalPath = false
       enableGrid = true
       enableGridEdit = true
@@ -567,6 +586,39 @@ const renderApp = () => {
               },
             ]
           : [],
+      timeRanges:
+        enableTimeRanges && viewMode === 'day'
+          ? [
+              {
+                id: 'tr-sprint-1',
+                name: t.timeRangeSprint1,
+                start: new Date(chartStart.getFullYear(), chartStart.getMonth(), chartStart.getDate() + 1),
+                end: new Date(chartStart.getFullYear(), chartStart.getMonth(), chartStart.getDate() + 11),
+                color: 'rgba(59, 130, 246, 0.08)',
+                borderColor: 'rgba(59, 130, 246, 0.45)',
+                interactive: true,
+              },
+              {
+                id: 'tr-test',
+                name: t.timeRangeSprint2,
+                start: new Date(chartStart.getFullYear(), chartStart.getMonth(), chartStart.getDate() + 15),
+                end: new Date(chartStart.getFullYear(), chartStart.getMonth(), chartStart.getDate() + 24),
+                color: 'rgba(16, 185, 129, 0.08)',
+                borderColor: 'rgba(16, 185, 129, 0.45)',
+                interactive: true,
+              },
+              {
+                id: 'tr-freeze',
+                name: t.timeRangeFreeze,
+                start: new Date(chartStart.getFullYear(), chartStart.getMonth(), chartStart.getDate() + 27),
+                end: new Date(chartStart.getFullYear(), chartStart.getMonth(), chartStart.getDate() + 31),
+                color: 'rgba(239, 68, 68, 0.09)',
+                borderColor: 'rgba(239, 68, 68, 0.5)',
+                pattern: 'hatched',
+                interactive: true,
+              },
+            ]
+          : [],
     },
     readOnly: isReadOnly,
     tooltipDelay,
@@ -603,6 +655,18 @@ const renderApp = () => {
       enabled: true,
       showDragGuide: showConstraintDragGuide,
       clampOnDrop: clampConstraintOnDrop,
+    },
+    progressLine: {
+      enabled: enableProgressLine,
+      baseDate: new Date(chartStart.getFullYear(), chartStart.getMonth(), chartStart.getDate() + 12),
+      colorByStatus: true,
+      showBaseLine: true,
+    },
+    float: {
+      enabled: enableFloat,
+      mode: floatDisplayMode,
+      showLabel: showFloatLabels,
+      showTooltip: true,
     },
     grid: {
       enabled: enableGrid,
@@ -2013,6 +2077,49 @@ const renderApp = () => {
                                   <option value="overlay" ?selected="${baselinePosition === 'overlay'}">Overlay (重ね合わせ)</option>
                                 </select>
                               </span>
+                            </div>
+
+                            <div class="settings-row">
+                              <span class="settings-sublabel">🗓️ ${t.sectionTimeRanges}</span>
+                              <label class="toggle-label">
+                                <input type="checkbox" .checked="${enableTimeRanges}" @change="${(e: Event) => { enableTimeRanges = (e.target as HTMLInputElement).checked; renderApp() }}" />
+                                <span class="toggle-track"></span>
+                                ${t.enableTimeRanges}
+                              </label>
+                            </div>
+
+                            <div class="settings-row">
+                              <span class="settings-sublabel">⚡ ${t.sectionProgressLine}</span>
+                              <label class="toggle-label">
+                                <input type="checkbox" .checked="${enableProgressLine}" @change="${(e: Event) => { enableProgressLine = (e.target as HTMLInputElement).checked; renderApp() }}" />
+                                <span class="toggle-track"></span>
+                                ${t.enableProgressLine}
+                              </label>
+                            </div>
+
+                            <div class="settings-row">
+                              <span class="settings-sublabel">📏 ${t.sectionFloat}</span>
+                              <label class="toggle-label">
+                                <input type="checkbox" .checked="${enableFloat}" @change="${(e: Event) => { enableFloat = (e.target as HTMLInputElement).checked; renderApp() }}" />
+                                <span class="toggle-track"></span>
+                                ${t.enableFloat}
+                              </label>
+                              <span class="select-group" style="${!enableFloat ? 'opacity: 0.5; pointer-events: none;' : ''}">
+                                ${t.floatModeLabel}
+                                <select
+                                  class="mini-select"
+                                  @change="${(e: Event) => { floatDisplayMode = (e.target as HTMLSelectElement).value as any; renderApp() }}"
+                                >
+                                  <option value="total" ?selected="${floatDisplayMode === 'total'}">Total</option>
+                                  <option value="free" ?selected="${floatDisplayMode === 'free'}">Free</option>
+                                  <option value="both" ?selected="${floatDisplayMode === 'both'}">Both</option>
+                                </select>
+                              </span>
+                              <label class="toggle-label" style="${!enableFloat ? 'opacity: 0.5; pointer-events: none;' : ''}">
+                                <input type="checkbox" .checked="${showFloatLabels}" @change="${(e: Event) => { showFloatLabels = (e.target as HTMLInputElement).checked; renderApp() }}" />
+                                <span class="toggle-track"></span>
+                                ${t.showFloatLabel}
+                              </label>
                             </div>
                           `
                         : html`

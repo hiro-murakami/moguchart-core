@@ -368,6 +368,37 @@ export const ganttChartStyles = css`
   .milestone-line.milestone-hovered {
     z-index: 200;
   }
+  .time-range-band {
+    position: absolute;
+    z-index: 2;
+    pointer-events: none;
+    box-sizing: border-box;
+    transition: opacity 0.15s ease, filter 0.15s ease;
+  }
+  .time-range-band.time-range-hovered {
+    filter: brightness(0.95) saturate(1.15);
+  }
+  .time-range-body-label {
+    position: sticky;
+    top: 4px;
+    display: inline-block;
+    max-width: calc(100% - 8px);
+    margin: 4px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: calc(10px * var(--moguchart-font-scale, 1));
+    font-weight: 600;
+    line-height: 1.4;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    box-sizing: border-box;
+    pointer-events: none;
+  }
+  .time-range-body-label.interactive {
+    pointer-events: auto;
+    cursor: pointer;
+  }
   .cursor-line {
     position: absolute;
     width: 2px;
@@ -393,6 +424,22 @@ export const ganttChartStyles = css`
     pointer-events: none;
     z-index: 64;
     overflow: visible;
+  }
+  .progress-line-svg {
+    position: absolute;
+    pointer-events: none;
+    z-index: 62;
+    overflow: visible;
+  }
+  .progress-line-point-hit {
+    pointer-events: auto;
+    cursor: pointer;
+  }
+  .progress-line-point {
+    transition: r 0.12s ease;
+  }
+  .progress-line-point-group:hover .progress-line-point {
+    filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.35));
   }
   .grid-footer-row {
     display: flex;
@@ -586,7 +633,7 @@ export function buildThemeVariableStyle(
 
   const colors = getThemeColors(theme, customTheme)
   const isDark = theme === 'dark'
-  const cssText = `:host{--moguchart-bg:${colors.bg};--moguchart-border:${colors.border};--moguchart-text:${colors.text};--moguchart-tooltip-bg:${colors.tooltipBg};--moguchart-tooltip-text:${colors.tooltipText};--moguchart-drag-overlay-bg:${colors.dragOverlayBg};--moguchart-drag-overlay-text:${colors.dragOverlayText};--moguchart-drag-overlay-sub:${colors.dragOverlaySubText};--moguchart-dependency-line:${colors.dependencyLine};--critical-path-color:${colors.criticalPath ?? 'rgba(220, 38, 38, 0.85)'};--moguchart-popover-bg:${isDark ? '#1e293b' : '#ffffff'};--moguchart-popover-segment-bg:${isDark ? 'rgba(15, 23, 42, 0.65)' : '#f1f5f9'};--moguchart-popover-btn-bg:${isDark ? '#334155' : '#f1f5f9'};--moguchart-popover-input-bg:${isDark ? '#0f172a' : '#ffffff'};--moguchart-color-scheme:${isDark ? 'dark' : 'light'};--moguchart-popover-delete-color:${isDark ? '#f87171' : '#dc2626'};--minimap-bg:${colors.minimapBg ?? (isDark ? 'rgba(15, 23, 42, 0.92)' : 'rgba(255, 255, 255, 0.92)')};--minimap-border:${colors.minimapBorder ?? colors.border};--minimap-text:${colors.text};--minimap-viewport:${colors.minimapViewport ?? 'rgba(59, 130, 246, 0.2)'};--minimap-viewport-border:${colors.minimapViewportBorder ?? '#3b82f6'};--moguchart-progress-color:${colors.taskProgress ?? (isDark ? 'rgba(255, 255, 255, 0.25)' : 'rgba(0, 0, 0, 0.18)')};--moguchart-progress-handle:${colors.taskProgressHandle ?? (isDark ? '#60a5fa' : '#2563eb')};--marquee-border:${colors.selectionMarqueeBorder ?? (isDark ? 'rgba(96, 165, 250, 0.85)' : 'rgba(59, 130, 246, 0.85)')};--marquee-bg:${colors.selectionMarqueeBg ?? (isDark ? 'rgba(96, 165, 250, 0.18)' : 'rgba(59, 130, 246, 0.12)')};${summaryBarColor ? `--moguchart-summary-bar-color:${summaryBarColor};` : ''}${summaryProgressColor ? `--moguchart-summary-progress-color:${summaryProgressColor};` : ''}${fontScale !== undefined ? `--moguchart-font-scale:${fontScale};` : ''}}`
+  const cssText = `:host{--moguchart-bg:${colors.bg};--moguchart-border:${colors.border};--moguchart-text:${colors.text};--moguchart-tooltip-bg:${colors.tooltipBg};--moguchart-tooltip-text:${colors.tooltipText};--moguchart-drag-overlay-bg:${colors.dragOverlayBg};--moguchart-drag-overlay-text:${colors.dragOverlayText};--moguchart-drag-overlay-sub:${colors.dragOverlaySubText};--moguchart-dependency-line:${colors.dependencyLine};--critical-path-color:${colors.criticalPath ?? 'rgba(220, 38, 38, 0.85)'};--moguchart-time-range-bg:${colors.timeRangeBg ?? (isDark ? 'rgba(96, 165, 250, 0.12)' : 'rgba(59, 130, 246, 0.08)')};--moguchart-time-range-border:${colors.timeRangeBorder ?? (isDark ? 'rgba(96, 165, 250, 0.5)' : 'rgba(59, 130, 246, 0.45)')};--moguchart-time-range-text:${colors.timeRangeText ?? (isDark ? '#93c5fd' : '#1d4ed8')};--moguchart-progress-line:${colors.progressLine ?? (isDark ? '#f87171' : '#ef4444')};--moguchart-progress-line-behind:${colors.progressLineBehind ?? (isDark ? '#f87171' : '#dc2626')};--moguchart-progress-line-ahead:${colors.progressLineAhead ?? (isDark ? '#4ade80' : '#16a34a')};--moguchart-progress-line-base:${colors.progressLineBase ?? (isDark ? 'rgba(248, 113, 113, 0.4)' : 'rgba(239, 68, 68, 0.35)')};--moguchart-total-float-color:${colors.totalFloat ?? (isDark ? 'rgba(148, 163, 184, 0.35)' : 'rgba(148, 163, 184, 0.45)')};--moguchart-free-float-color:${colors.freeFloat ?? (isDark ? 'rgba(56, 189, 248, 0.38)' : 'rgba(56, 189, 248, 0.45)')};--moguchart-negative-float-color:${colors.negativeFloat ?? (isDark ? '#f87171' : '#ef4444')};--moguchart-popover-bg:${isDark ? '#1e293b' : '#ffffff'};--moguchart-popover-segment-bg:${isDark ? 'rgba(15, 23, 42, 0.65)' : '#f1f5f9'};--moguchart-popover-btn-bg:${isDark ? '#334155' : '#f1f5f9'};--moguchart-popover-input-bg:${isDark ? '#0f172a' : '#ffffff'};--moguchart-color-scheme:${isDark ? 'dark' : 'light'};--moguchart-popover-delete-color:${isDark ? '#f87171' : '#dc2626'};--minimap-bg:${colors.minimapBg ?? (isDark ? 'rgba(15, 23, 42, 0.92)' : 'rgba(255, 255, 255, 0.92)')};--minimap-border:${colors.minimapBorder ?? colors.border};--minimap-text:${colors.text};--minimap-viewport:${colors.minimapViewport ?? 'rgba(59, 130, 246, 0.2)'};--minimap-viewport-border:${colors.minimapViewportBorder ?? '#3b82f6'};--moguchart-progress-color:${colors.taskProgress ?? (isDark ? 'rgba(255, 255, 255, 0.25)' : 'rgba(0, 0, 0, 0.18)')};--moguchart-progress-handle:${colors.taskProgressHandle ?? (isDark ? '#60a5fa' : '#2563eb')};--marquee-border:${colors.selectionMarqueeBorder ?? (isDark ? 'rgba(96, 165, 250, 0.85)' : 'rgba(59, 130, 246, 0.85)')};--marquee-bg:${colors.selectionMarqueeBg ?? (isDark ? 'rgba(96, 165, 250, 0.18)' : 'rgba(59, 130, 246, 0.12)')};${summaryBarColor ? `--moguchart-summary-bar-color:${summaryBarColor};` : ''}${summaryProgressColor ? `--moguchart-summary-progress-color:${summaryProgressColor};` : ''}${fontScale !== undefined ? `--moguchart-font-scale:${fontScale};` : ''}}`
 
   themeVarStyleCache.unshift({
     theme,
@@ -627,6 +674,16 @@ export function buildDynamicStyles(
       --moguchart-progress-handle: ${colors.taskProgressHandle ?? (theme === 'dark' ? '#60a5fa' : '#2563eb')};
       --marquee-border: ${colors.selectionMarqueeBorder ?? (theme === 'dark' ? 'rgba(96, 165, 250, 0.85)' : 'rgba(59, 130, 246, 0.85)')};
       --marquee-bg: ${colors.selectionMarqueeBg ?? (theme === 'dark' ? 'rgba(96, 165, 250, 0.18)' : 'rgba(59, 130, 246, 0.12)')};
+      --moguchart-time-range-bg: ${colors.timeRangeBg ?? (theme === 'dark' ? 'rgba(96, 165, 250, 0.12)' : 'rgba(59, 130, 246, 0.08)')};
+      --moguchart-time-range-border: ${colors.timeRangeBorder ?? (theme === 'dark' ? 'rgba(96, 165, 250, 0.5)' : 'rgba(59, 130, 246, 0.45)')};
+      --moguchart-time-range-text: ${colors.timeRangeText ?? (theme === 'dark' ? '#93c5fd' : '#1d4ed8')};
+      --moguchart-progress-line: ${colors.progressLine ?? (theme === 'dark' ? '#f87171' : '#ef4444')};
+      --moguchart-progress-line-behind: ${colors.progressLineBehind ?? (theme === 'dark' ? '#f87171' : '#dc2626')};
+      --moguchart-progress-line-ahead: ${colors.progressLineAhead ?? (theme === 'dark' ? '#4ade80' : '#16a34a')};
+      --moguchart-progress-line-base: ${colors.progressLineBase ?? (theme === 'dark' ? 'rgba(248, 113, 113, 0.4)' : 'rgba(239, 68, 68, 0.35)')};
+      --moguchart-total-float-color: ${colors.totalFloat ?? (theme === 'dark' ? 'rgba(148, 163, 184, 0.35)' : 'rgba(148, 163, 184, 0.45)')};
+      --moguchart-free-float-color: ${colors.freeFloat ?? (theme === 'dark' ? 'rgba(56, 189, 248, 0.38)' : 'rgba(56, 189, 248, 0.45)')};
+      --moguchart-negative-float-color: ${colors.negativeFloat ?? (theme === 'dark' ? '#f87171' : '#ef4444')};
     }
     .tooltip {
       background-color: ${colors.tooltipBg};

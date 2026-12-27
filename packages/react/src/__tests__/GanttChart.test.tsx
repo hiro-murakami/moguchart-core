@@ -189,4 +189,69 @@ describe('GanttChart (React Wrapper)', () => {
     expect(handleTaskCreate).toHaveBeenCalledTimes(1)
     expect(handleTaskCreate.mock.calls[0][0].detail).toEqual(createDetail)
   })
+
+  it('supports time-range-click, progress-line-point-click, and float/progress-line ref APIs', () => {
+    const ref = createRef<GanttChartElement>()
+    const handleTimeRangeClick = vi.fn()
+    const handleProgressLinePointClick = vi.fn()
+
+    const { container } = render(
+      <GanttChart
+        ref={ref}
+        rows={sampleRows}
+        option={{
+          ...sampleOption,
+          float: { enabled: true, includeIndependentTasks: true },
+          progressLine: { enabled: true, baseDate: new Date('2026-04-05') },
+        }}
+        onTimeRangeClick={handleTimeRangeClick}
+        onProgressLinePointClick={handleProgressLinePointClick}
+      />
+    )
+
+    expect(ref.current?.getTaskFloat('task-1')).not.toBeNull()
+    expect(ref.current?.getProgressLineReport()).not.toBeNull()
+
+    const el = container.querySelector('gantt-chart') as GanttChartElement
+    el.dispatchEvent(
+      new CustomEvent('time-range-click', {
+        detail: {
+          timeRange: {
+            id: 'tr-1',
+            name: 'Sprint 1',
+            start: new Date('2026-04-01'),
+            end: new Date('2026-04-07'),
+          },
+          event: new MouseEvent('click'),
+        },
+        bubbles: true,
+        composed: true,
+      })
+    )
+    expect(handleTimeRangeClick).toHaveBeenCalledTimes(1)
+
+    el.dispatchEvent(
+      new CustomEvent('progress-line-point-click', {
+        detail: {
+          lineId: 'default',
+          baseDate: new Date('2026-04-05'),
+          point: {
+            rowId: 'row-1',
+            taskId: 'task-1',
+            taskName: 'First Task',
+            x: 100,
+            y: 20,
+            progressDate: new Date('2026-04-03'),
+            varianceDays: -2,
+            status: 'behind',
+            progress: 20,
+          },
+          event: new MouseEvent('click'),
+        },
+        bubbles: true,
+        composed: true,
+      })
+    )
+    expect(handleProgressLinePointClick).toHaveBeenCalledTimes(1)
+  })
 })

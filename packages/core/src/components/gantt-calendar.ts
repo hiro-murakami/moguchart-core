@@ -2,6 +2,8 @@ import { LitElement, html, css, nothing, render, type PropertyValues } from 'lit
 import { customElement, property, state } from 'lit/decorators.js'
 import type {
   GanttChartOption,
+  GanttChartTimeRange,
+  TimeRangeClickEventDetail,
   CalendarQuarterCellContext,
   CalendarMonthCellContext,
   CalendarDayCellContext,
@@ -32,6 +34,7 @@ import {
   partitionGridColumns,
   reorderGridColumns,
 } from '../core/grid.js'
+import { resolveVisibleTimeRanges } from '../core/time-ranges.js'
 
 interface PositionedRange {
   left: number
@@ -159,7 +162,9 @@ export class GanttCalendarElement extends LitElement {
   @property({ type: Object }) currentTime = new Date()
   @property({ type: Boolean }) isExporting = false
   @property({ type: String }) hoveredMilestoneId: string | null = null
+  @property({ type: String }) hoveredTimeRangeId: string | null = null
   @property({ attribute: false }) cornerContent?: () => string | unknown
+  @property({ attribute: false }) timeRangeLabel?: (range: GanttChartTimeRange) => string | HTMLElement | unknown
   @property({ attribute: false }) calendarQuarterContent?: (context: CalendarQuarterCellContext) => string | unknown
   @property({ attribute: false }) calendarMonthContent?: (context: CalendarMonthCellContext) => string | unknown
   @property({ attribute: false }) calendarDayContent?: (context: CalendarDayCellContext) => string | unknown
@@ -1235,6 +1240,41 @@ export class GanttCalendarElement extends LitElement {
     .milestone-connector.milestone-hovered {
       z-index: 199;
     }
+    .time-range-header-bar {
+      position: absolute;
+      bottom: 0;
+      height: calc(16px * var(--moguchart-font-scale, 1));
+      box-sizing: border-box;
+      z-index: 7;
+      pointer-events: none;
+      display: flex;
+      align-items: center;
+      overflow: hidden;
+      transition: opacity 0.15s ease, filter 0.15s ease;
+    }
+    .time-range-header-bar.interactive {
+      pointer-events: auto;
+      cursor: pointer;
+    }
+    .time-range-header-bar.time-range-hovered {
+      z-index: 198;
+      filter: brightness(0.92) saturate(1.2);
+    }
+    .time-range-header-label {
+      position: sticky;
+      left: 4px;
+      padding: 0 5px;
+      font-size: calc(10px * var(--moguchart-font-scale, 1));
+      font-weight: 600;
+      line-height: 1.2;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+    }
   `
 
   private getDateX(date: Date) {
@@ -1921,6 +1961,117 @@ export class GanttCalendarElement extends LitElement {
               </div>
             `
           : ''}
+        ${(this.option.calendar.timeRanges && this.option.calendar.timeRanges.length > 0
+          ? resolveVisibleTimeRanges(
+              this.option.calendar.timeRanges,
+              this.option.calendar.start,
+              this.option.calendar.end,
+              this.option.calendar.pxPerDay,
+              this.option.calendar.pxPerMonth,
+              useVirtualX ? this.visibleStartX : 0,
+              useVirtualX ? this.visibleEndX : Number.POSITIVE_INFINITY,
+              this.isExporting,
+            )
+          : []
+        ).map((item) => {
+          const { range } = item
+          const labelPos = range.labelPosition ?? 'header'
+          if (labelPos !== 'header' && labelPos !== 'both') return ''
+          const customLabel = this.timeRangeLabel ? this.timeRangeLabel(range) : null
+          const labelContent = customLabel ?? range.name ?? ''
+          if (!labelContent && !range.interactive) return ''
+
+          const safeBg = sanitizeCssValue(
+            range.color,
+            colors.timeRangeBg ?? (this.theme === 'dark' ? 'rgba(96, 165, 250, 0.18)' : 'rgba(59, 130, 246, 0.14)'),
+          )
+          const safeBorder = sanitizeCssValue(
+            range.borderColor,
+            colors.timeRangeBorder ?? (this.theme === 'dark' ? 'rgba(96, 165, 250, 0.5)' : 'rgba(59, 130, 246, 0.45)'),
+          )
+          const safeText = sanitizeCssValue(
+            range.textColor,
+            range.borderColor
+              ? safeBorder
+              : (colors.timeRangeText ?? (this.theme === 'dark' ? '#93c5fd' : '#1d4ed8')),
+          )
+          const borderStyle = range.borderStyle ?? 'dashed'
+          const borderLeftCss =
+            !item.isClippedLeft && borderStyle !== 'none'
+              ? `border-left: 1px ${borderStyle} ${safeBorder};`
+              : ''
+          const borderRightCss =
+            !item.isClippedRight && borderStyle !== 'none'
+              ? `border-right: 1px ${borderStyle} ${safeBorder};`
+              : ''
+          const isInteractive = range.interactive === true
+          const isHovered = this.hoveredTimeRangeId === range.id
+
+          return html`
+            <div
+              class="time-range-header-bar ${isInteractive ? 'interactive' : ''} ${isHovered ? 'time-range-hovered' : ''}"
+              style="
+                left: ${item.left}px;
+                width: ${item.width}px;
+                background-color: ${safeBg};
+                border-top: 2px solid ${safeBorder};
+                ${borderLeftCss}
+                ${borderRightCss}
+                color: ${safeText};
+              "
+              title="${range.name ?? ''}"
+              @mouseenter="${isInteractive
+                ? () => {
+                    this.dispatchEvent(
+                      new CustomEvent('time-range-hover-change', {
+                        detail: { timeRangeId: range.id },
+                        bubbles: true,
+                        composed: true,
+                      }),
+                    )
+                  }
+                : undefined}"
+              @mouseleave="${isInteractive
+                ? () => {
+                    this.dispatchEvent(
+                      new CustomEvent('time-range-hover-change', {
+                        detail: { timeRangeId: null },
+                        bubbles: true,
+                        composed: true,
+                      }),
+                    )
+                  }
+                : undefined}"
+              @click="${isInteractive
+                ? (e: MouseEvent) => {
+                    e.stopPropagation()
+                    this.dispatchEvent(
+                      new CustomEvent<TimeRangeClickEventDetail>('time-range-click', {
+                        detail: { timeRange: range, event: e },
+                        bubbles: true,
+                        composed: true,
+                      }),
+                    )
+                  }
+                : undefined}"
+              @contextmenu="${isInteractive
+                ? (e: MouseEvent) => {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    this.dispatchEvent(
+                      new CustomEvent<TimeRangeClickEventDetail>('time-range-contextmenu', {
+                        detail: { timeRange: range, event: e },
+                        bubbles: true,
+                        composed: true,
+                      }),
+                    )
+                  }
+                : undefined}"
+            >
+              ${labelContent ? html`<span class="time-range-header-label">${labelContent}</span>` : ''}
+            </div>
+          `
+        })}
         ${(this.option.calendar.milestones ?? []).map((ms) => {
           const msX = this.getDateX(ms.start)
           if (useVirtualX && (msX < this.visibleStartX - 200 || msX > this.visibleEndX + 200)) {

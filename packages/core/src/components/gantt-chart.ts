@@ -32,6 +32,13 @@ import type {
   DependencyType,
   DependencyUpdateInput,
   GanttSemanticZoomScale,
+  TimeRangeClickEventDetail,
+  ScheduleFloatResult,
+  TaskFloatInfo,
+  GanttChartOptionFloat,
+  GanttChartOptionProgressLine,
+  ProgressLineReport,
+  ProgressLinePointClickEventDetail,
 } from '../core/types.js'
 import { jaLocale } from '../core/i18n.js'
 import type { GanttFilterConfig, GanttFilterResult } from '../core/filter.js'
@@ -56,6 +63,13 @@ import {
   throttle,
 } from '../core/utils.js'
 import { computeCriticalPath } from '../core/critical-path.js'
+import { computeScheduleFloats } from '../core/float.js'
+import {
+  computeAllProgressLines,
+  type ResolvedProgressLineSeries,
+} from '../core/progress-line.js'
+import { resolveVisibleTimeRanges, getTimeRangePatternCss } from '../core/time-ranges.js'
+import { renderProgressLineSvg } from './gantt-chart-progress-line-svg.js'
 import { propagateAutoSchedule, type AutoScheduleOptions } from '../core/auto-schedule.js'
 import { LitElement, html, type PropertyValues } from 'lit'
 import { customElement, property, state } from 'lit/decorators.js'
@@ -154,6 +168,7 @@ export class GanttChartElement extends LitElement {
     }
   }
   @state() private hoveredMilestoneId: string | null = null
+  @state() private hoveredTimeRangeId: string | null = null
   private cursorLineX: number | null = null
   private _cursorLineEl: HTMLElement | null = null
   public get connectorDrag(): ConnectorDragState | null {
@@ -501,6 +516,7 @@ export class GanttChartElement extends LitElement {
     calendarMode: any
     isHoliday: any
     nonWorkingDays: any
+    floatMapRef: ReadonlyMap<string, TaskFloatInfo> | null
     summary: GridFooterSummary
   } | null = null
   private _resolvedCellRangeCache: {
@@ -520,6 +536,31 @@ export class GanttChartElement extends LitElement {
     taskIdSet: GanttChartElement.EMPTY_STRING_SET,
     taskIdArray: GanttChartElement.EMPTY_STRING_ARRAY,
   }
+  private _floatCache: {
+    rowsRef: GanttRow[]
+    rowsLen: number
+    calendarMode: string | undefined
+    isHoliday: any
+    nonWorkingDays: number[] | undefined
+    floatOption: GanttChartOptionFloat | undefined
+    result: ScheduleFloatResult
+  } | null = null
+  private _progressLineCache: {
+    displayRowsRef: GanttRow[]
+    rowLayoutsRef: any
+    optionRef: GanttChartOptionProgressLine | undefined
+    calStartMs: number
+    pxPerDay: number
+    pxPerMonth: number | undefined
+    barHeight: number
+    barMargin: number
+    calendarMode: string | undefined
+    isHoliday: any
+    nonWorkingDays: number[] | undefined
+    currentTimeKey: number
+    collapsedSize: number
+    items: Array<{ series: ResolvedProgressLineSeries; report: ProgressLineReport }>
+  } | null = null
   private _cachedDraggingTaskIdsRef: string[] = GanttChartElement.EMPTY_STRING_ARRAY
   private _cachedDraggingTaskIdSet: ReadonlySet<string> = GanttChartElement.EMPTY_STRING_SET
   private resizeObserver: ResizeObserver | null = null
@@ -572,6 +613,7 @@ export class GanttChartElement extends LitElement {
   private getFooterSummary(): GridFooterSummary {
     const rows = this.rows
     const cal = this.option?.calendar
+    const floatMap = this.getActiveTaskFloatMap()
     const cached = this._footerSummaryCache
     if (
       cached &&
@@ -579,17 +621,19 @@ export class GanttChartElement extends LitElement {
       cached.rowsLen === rows.length &&
       cached.calendarMode === cal?.calendarMode &&
       cached.isHoliday === cal?.isHoliday &&
-      cached.nonWorkingDays === cal?.nonWorkingDays
+      cached.nonWorkingDays === cal?.nonWorkingDays &&
+      cached.floatMapRef === floatMap
     ) {
       return cached.summary
     }
-    const summary = calculateGridFooterSummary(rows, this.getAutoScheduleOptions())
+    const summary = calculateGridFooterSummary(rows, this.getAutoScheduleOptions(), floatMap)
     this._footerSummaryCache = {
       rowsRef: rows,
       rowsLen: rows.length,
       calendarMode: cal?.calendarMode,
       isHoliday: cal?.isHoliday,
       nonWorkingDays: cal?.nonWorkingDays,
+      floatMapRef: floatMap,
       summary,
     }
     return summary
@@ -644,6 +688,172 @@ export class GanttChartElement extends LitElement {
       taskIdArray,
     }
     return this._criticalPathCache
+  }
+
+  /**
+   * 現在のチャートデータ・設定に対する CPM フロート（Total Float / Free Float）を計算・キャッシュして返す
+   */
+  public getTaskFloats(): ScheduleFloatResult {
+    const rows = this.rows
+    const cal = this.option?.calendar
+    const floatOpt = this.option?.float
+    const cached = this._floatCache
+    if (
+      cached &&
+      cached.rowsRef === rows &&
+      cached.rowsLen === rows.length &&
+      cached.calendarMode === cal?.calendarMode &&
+      cached.isHoliday === cal?.isHoliday &&
+      cached.nonWorkingDays === cal?.nonWorkingDays &&
+      cached.floatOption === floatOpt
+    ) {
+      return cached.result
+    }
+    const result = computeScheduleFloats(rows, {
+      calendarMode: cal?.calendarMode,
+      isHoliday: cal?.isHoliday,
+      nonWorkingDays: cal?.nonWorkingDays,
+      includeIndependentTasks: floatOpt?.includeIndependentTasks,
+      respectConstraints: floatOpt?.respectConstraints,
+      respectDeadlines: floatOpt?.respectDeadlines,
+      projectEndDate: floatOpt?.projectEndDate,
+    })
+    this._floatCache = {
+      rowsRef: rows,
+      rowsLen: rows.length,
+      calendarMode: cal?.calendarMode,
+      isHoliday: cal?.isHoliday,
+      nonWorkingDays: cal?.nonWorkingDays,
+      floatOption: floatOpt,
+      result,
+    }
+    return result
+  }
+
+  /**
+   * 指定タスクIDのフロート情報（Total Float / Free Float 等）を取得する
+   */
+  public getTaskFloat(taskId: string): TaskFloatInfo | null {
+    return this.getTaskFloats().floats.get(taskId) ?? null
+  }
+
+  /**
+   * フロート可視化またはグリッドのフロート列が有効な場合のみ計算済みマップを返す（未使用時はゼロコスト）
+   */
+  public getTaskFloatMap(): ReadonlyMap<string, TaskFloatInfo> | null {
+    return this.getActiveTaskFloatMap()
+  }
+
+  private getActiveTaskFloatMap(): ReadonlyMap<string, TaskFloatInfo> | null {
+    const floatEnabled = this.option?.float?.enabled === true
+    const hasFloatColumn = Boolean(
+      this.option?.grid?.columns?.some(
+        (c) => c.visible !== false && (c.id === 'totalFloat' || c.id === 'freeFloat'),
+      ),
+    )
+    if (!floatEnabled && !hasFloatColumn) {
+      return null
+    }
+    return this.getTaskFloats().floats
+  }
+
+  private getProgressLineItems(
+    displayRows: GanttRow[],
+    rowLayouts: any[],
+    rowsWithChildren: ReadonlySet<string>,
+  ): Array<{ series: ResolvedProgressLineSeries; report: ProgressLineReport }> {
+    const plOpt = this.option?.progressLine
+    if (!plOpt || plOpt.enabled !== true) {
+      return []
+    }
+    const cal = this.option.calendar
+    const calStartMs = cal.start instanceof Date ? cal.start.getTime() : new Date(cal.start).getTime()
+    const pxPerDay = this.effectivePxPerDay
+    const pxPerMonth = this.effectivePxPerMonth
+    const barHeight = this.effectiveBarHeight
+    const barMargin = this.option.bar?.margin ?? DEFAULT_BAR_MARGIN
+    const currentTimeKey =
+      plOpt.alignToDayStart !== false
+        ? new Date(
+            this.currentTime.getFullYear(),
+            this.currentTime.getMonth(),
+            this.currentTime.getDate(),
+          ).getTime()
+        : this.currentTime.getTime()
+    const collapsedSize = this._treeController.collapsedRowIds.size
+
+    const cached = this._progressLineCache
+    if (
+      cached &&
+      cached.displayRowsRef === displayRows &&
+      cached.rowLayoutsRef === rowLayouts &&
+      cached.optionRef === plOpt &&
+      cached.calStartMs === calStartMs &&
+      cached.pxPerDay === pxPerDay &&
+      cached.pxPerMonth === pxPerMonth &&
+      cached.barHeight === barHeight &&
+      cached.barMargin === barMargin &&
+      cached.calendarMode === cal.calendarMode &&
+      cached.isHoliday === cal.isHoliday &&
+      cached.nonWorkingDays === cal.nonWorkingDays &&
+      cached.currentTimeKey === currentTimeKey &&
+      cached.collapsedSize === collapsedSize
+    ) {
+      return cached.items
+    }
+
+    const items = computeAllProgressLines(displayRows, rowLayouts, plOpt, {
+      calStart: cal.start,
+      pxPerDay,
+      pxPerMonth,
+      barHeight,
+      barMargin,
+      calendarMode: cal.calendarMode,
+      isHoliday: cal.isHoliday,
+      nonWorkingDays: cal.nonWorkingDays,
+      currentTime: this.currentTime,
+      collapsedRowIds: this._treeController.collapsedRowIds,
+      rowsWithChildren,
+    })
+
+    this._progressLineCache = {
+      displayRowsRef: displayRows,
+      rowLayoutsRef: rowLayouts,
+      optionRef: plOpt,
+      calStartMs,
+      pxPerDay,
+      pxPerMonth,
+      barHeight,
+      barMargin,
+      calendarMode: cal.calendarMode,
+      isHoliday: cal.isHoliday,
+      nonWorkingDays: cal.nonWorkingDays,
+      currentTimeKey,
+      collapsedSize,
+      items,
+    }
+    return items
+  }
+
+  /**
+   * 現在のイナズマ線（進捗線）の全系列レポートを取得する
+   */
+  public getProgressLineReports(): ProgressLineReport[] {
+    if (!this.option?.progressLine?.enabled) return []
+    const displayRows = this.displayRows
+    const { layouts } = this.calculateLayout()
+    const { rowsWithChildren } = this.getWbsMetadata()
+    return this.getProgressLineItems(displayRows, layouts, rowsWithChildren).map((item) => item.report)
+  }
+
+  /**
+   * 指定した系列ID（省略時は先頭系列）のイナズマ線レポートを取得する
+   */
+  public getProgressLineReport(lineId?: string): ProgressLineReport | null {
+    const reports = this.getProgressLineReports()
+    if (reports.length === 0) return null
+    if (!lineId) return reports[0]
+    return reports.find((r) => r.id === lineId) ?? null
   }
 
   private getDraggingTaskIdSet(draggingTaskIds: string[]): ReadonlySet<string> {
@@ -2861,6 +3071,8 @@ export class GanttChartElement extends LitElement {
     const visibleRows = displayRows.slice(startIndex, endIndex + 1)
     const { rowLevels, rowWbsCodes, rowsWithChildren } = this.getWbsMetadata()
     const criticalPathState = this.getCriticalPathState(displayRows)
+    const activeFloatMap = this.getActiveTaskFloatMap()
+    const progressLineItems = this.getProgressLineItems(displayRows, rowLayouts, rowsWithChildren)
     const draggingTask = this.draggingTask
     const draggingTaskIds = this.draggingTaskIds
     const draggingTaskIdSet = this.getDraggingTaskIdSet(draggingTaskIds)
@@ -2914,6 +3126,20 @@ export class GanttChartElement extends LitElement {
       const msX = this.getDateX(ms.start)
       return msX >= effectiveVisibleStartX - 20 && msX <= effectiveVisibleEndX + 20
     })
+
+    const visibleTimeRanges =
+      this.option.calendar.timeRanges && this.option.calendar.timeRanges.length > 0
+        ? resolveVisibleTimeRanges(
+            this.option.calendar.timeRanges,
+            this.option.calendar.start,
+            this.option.calendar.end,
+            this.effectivePxPerDay,
+            this.effectivePxPerMonth,
+            effectiveVisibleStartX,
+            effectiveVisibleEndX,
+            this.isExporting,
+          )
+        : []
 
     const hasPluginOverlays = this._pluginManager.hasOverlayRenderers()
         const overlayRenderContext: GanttOverlayRenderContext<GanttChartElement> | null = hasPluginOverlays
@@ -3009,7 +3235,9 @@ export class GanttChartElement extends LitElement {
           .visibleStartX="${effectiveVisibleStartX}"
           .visibleEndX="${effectiveVisibleEndX}"
           .hoveredMilestoneId="${this.hoveredMilestoneId}"
+          .hoveredTimeRangeId="${this.hoveredTimeRangeId}"
           .cornerContent="${this.option.customRendering?.cornerContent}"
+          .timeRangeLabel="${this.option.customRendering?.timeRangeLabel}"
           .calendarQuarterContent="${this.option.customRendering?.calendarQuarterContent}"
           .calendarMonthContent="${this.option.customRendering?.calendarMonthContent}"
           .calendarDayContent="${this.option.customRendering?.calendarDayContent}"
@@ -3025,7 +3253,116 @@ export class GanttChartElement extends LitElement {
           @milestone-hover-change="${(e: CustomEvent) => {
         this.hoveredMilestoneId = e.detail.milestoneId
       }}"
+          @time-range-hover-change="${(e: CustomEvent) => {
+        this.hoveredTimeRangeId = e.detail.timeRangeId
+      }}"
         ></gantt-calendar>
+
+        ${visibleTimeRanges.map((item) => {
+          const { range } = item
+          const safeBg = sanitizeCssValue(
+            range.color,
+            colors.timeRangeBg ?? (this.theme === 'dark' ? 'rgba(96, 165, 250, 0.12)' : 'rgba(59, 130, 246, 0.08)'),
+          )
+          const safeBorder = sanitizeCssValue(
+            range.borderColor,
+            colors.timeRangeBorder ?? (this.theme === 'dark' ? 'rgba(96, 165, 250, 0.5)' : 'rgba(59, 130, 246, 0.45)'),
+          )
+          const safeText = sanitizeCssValue(
+            range.textColor,
+            range.borderColor
+              ? safeBorder
+              : (colors.timeRangeText ?? (this.theme === 'dark' ? '#93c5fd' : '#1d4ed8')),
+          )
+          const borderStyle = range.borderStyle ?? 'dashed'
+          const borderLeftCss =
+            !item.isClippedLeft && borderStyle !== 'none'
+              ? `border-left: 1px ${borderStyle} ${safeBorder};`
+              : ''
+          const borderRightCss =
+            !item.isClippedRight && borderStyle !== 'none'
+              ? `border-right: 1px ${borderStyle} ${safeBorder};`
+              : ''
+          const patternCss = getTimeRangePatternCss(range.pattern, safeBorder)
+          const safeCustomStyle = sanitizeInlineStyle(range.style)
+          const labelPos = range.labelPosition ?? 'header'
+          const showBodyLabel = labelPos === 'body-top' || labelPos === 'both'
+          const customLabel =
+            showBodyLabel && this.option.customRendering?.timeRangeLabel
+              ? this.option.customRendering.timeRangeLabel(range)
+              : null
+          const bodyLabelContent = customLabel ?? range.name ?? ''
+          const isInteractive = range.interactive === true
+          const isHovered = this.hoveredTimeRangeId === range.id
+
+          return html`
+            <div
+              class="time-range-band ${isHovered ? 'time-range-hovered' : ''}"
+              data-time-range-id="${range.id}"
+              style="
+                top: ${this.calendarHeight}px;
+                left: ${item.left + labelWidth}px;
+                width: ${item.width}px;
+                height: ${totalHeight}px;
+                background-color: ${safeBg};
+                ${borderLeftCss}
+                ${borderRightCss}
+                ${patternCss}
+                ${safeCustomStyle ? `${safeCustomStyle};` : ''}
+              "
+            >
+              ${showBodyLabel && bodyLabelContent
+                ? html`
+                    <span
+                      class="time-range-body-label ${isInteractive ? 'interactive' : ''}"
+                      style="
+                        color: ${safeText};
+                        background-color: ${safeBg};
+                        border: 1px solid ${safeBorder};
+                      "
+                      @mouseenter="${isInteractive
+                        ? () => {
+                            this.hoveredTimeRangeId = range.id
+                          }
+                        : undefined}"
+                      @mouseleave="${isInteractive
+                        ? () => {
+                            this.hoveredTimeRangeId = null
+                          }
+                        : undefined}"
+                      @click="${isInteractive
+                        ? (e: MouseEvent) => {
+                            e.stopPropagation()
+                            this.dispatchEvent(
+                              new CustomEvent<TimeRangeClickEventDetail>('time-range-click', {
+                                detail: { timeRange: range, event: e },
+                                bubbles: true,
+                                composed: true,
+                              }),
+                            )
+                          }
+                        : undefined}"
+                      @contextmenu="${isInteractive
+                        ? (e: MouseEvent) => {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            this.dispatchEvent(
+                              new CustomEvent<TimeRangeClickEventDetail>('time-range-contextmenu', {
+                                detail: { timeRange: range, event: e },
+                                bubbles: true,
+                                composed: true,
+                              }),
+                            )
+                          }
+                        : undefined}"
+                    >
+                      ${bodyLabelContent}
+                    </span>
+                  `
+                : ''}
+            </div>
+          `
+        })}
 
         ${renderDependencySvg({
           taskCoords,
@@ -3100,6 +3437,47 @@ export class GanttChartElement extends LitElement {
             ></div>
           `
         })}
+        ${progressLineItems.length > 0 && this.option.progressLine
+          ? renderProgressLineSvg({
+              items: progressLineItems,
+              option: this.option.progressLine,
+              calendarHeight: this.calendarHeight,
+              totalHeight,
+              contentWidth,
+              labelWidth,
+              colors,
+              visibleStartY: this.virtualScrollTop,
+              visibleEndY: this.virtualScrollTop + this.viewportHeight,
+              isExporting: this.isExporting,
+              onPointMouseEnter: (e, series, point) => {
+                this._tooltipController.handleProgressLinePointEnter({
+                  x: e.clientX,
+                  y: e.clientY,
+                  lineLabel: series.label,
+                  baseDate: series.baseDate,
+                  point,
+                })
+              },
+              onPointMouseLeave: () => {
+                this._tooltipController.handleProgressLinePointLeave()
+              },
+              onPointClick: (e, series, point) => {
+                this.dispatchEvent(
+                  new CustomEvent<ProgressLinePointClickEventDetail>('progress-line-point-click', {
+                    detail: {
+                      lineId: series.id,
+                      lineLabel: series.label,
+                      baseDate: series.baseDate,
+                      point,
+                      event: e,
+                    },
+                    bubbles: true,
+                    composed: true,
+                  }),
+                )
+              },
+            })
+          : ''}
         ${!this.isExporting &&
         this.option.constraint?.enabled !== false &&
         this.option.constraint?.showDragGuide !== false
@@ -3192,6 +3570,7 @@ export class GanttChartElement extends LitElement {
                 .visibleEndX="${effectiveVisibleEndX}"
                 .criticalPathTaskIds="${hasCriticalTask ? criticalPathState.taskIdArray : GanttChartElement.EMPTY_STRING_ARRAY}"
                 .criticalPathTaskIdSet="${hasCriticalTask ? criticalPathState.taskIdSet : GanttChartElement.EMPTY_STRING_SET}"
+                .taskFloatMap="${activeFloatMap}"
                 .precomputedLaneResult="${rowLaneResult}"
                 .gridScrollLeft="${this.currentGridScrollLeft}"
                 .gridColumns="${effectiveCols}"
@@ -3260,6 +3639,7 @@ export class GanttChartElement extends LitElement {
               .calendarHeight="${this.calendarHeight}"
               .rowHeaderWidth="${0}"
               .currentTime="${this.currentTime}"
+              .progressLineItems="${progressLineItems}"
               .precomputedLayouts="${rowLayouts}"
               @minimap-scroll="${this.handleMinimapScroll}"
             ></gantt-minimap>

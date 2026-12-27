@@ -7,6 +7,7 @@ import type {
   GanttTask,
   GridSortState,
   RowToggleCollapseEventDetail,
+  TaskFloatInfo,
 } from '../../core/types.js'
 import {
   evaluateRowFilter,
@@ -145,6 +146,7 @@ export interface TreeControllerHost extends ReactiveControllerHost, HTMLElement 
   getEffectiveSortState?: () => GridSortState | null
   getGridColumnById?: (columnId: string) => GanttColumn | undefined
   getAutoScheduleOptions?: () => AutoScheduleOptions
+  getTaskFloatMap?: () => ReadonlyMap<string, TaskFloatInfo> | null
   invalidateLayoutCache?: () => void
 }
 
@@ -615,9 +617,14 @@ export class TreeController implements ReactiveController {
     }
     const wbsCodes = computeRowWbsCodes(this.host.rows)
     const calendarOptions = this.host.getAutoScheduleOptions?.()
+    const taskFloatMap =
+      column.id === 'totalFloat' || column.id === 'freeFloat'
+        ? this.host.getTaskFloatMap?.()
+        : undefined
     return sortGridRowsHierarchically(rows, column, sortState.direction, {
       wbsCodes,
       calendarOptions,
+      taskFloatMap,
     })
   }
 

@@ -7,6 +7,7 @@ import type {
   GridCellNavigationDirection,
   GridSortDirection,
   GridCellRange,
+  TaskFloatInfo,
 } from './types.js'
 import type { MoguchartLocale } from './i18n.js'
 import { jaLocale } from './i18n.js'
@@ -43,6 +44,8 @@ export const DEFAULT_GRID_COLUMN_CONFIGS: Record<
   workingDays: { width: 80, minWidth: 50, align: 'right' },
   progress: { width: 80, minWidth: 50, align: 'right' },
   deadline: { width: 100, minWidth: 70, align: 'center' },
+  totalFloat: { width: 85, minWidth: 60, align: 'right' },
+  freeFloat: { width: 85, minWidth: 60, align: 'right' },
 }
 
 /**
@@ -175,6 +178,8 @@ export function normalizeGridColumns(
     workingDays: currentLocale.grid?.columns.workingDays ?? '稼働日',
     progress: currentLocale.grid?.columns.progress ?? '進捗率',
     deadline: currentLocale.grid?.columns.deadline ?? '期限',
+    totalFloat: currentLocale.grid?.columns.totalFloat ?? '全余裕',
+    freeFloat: currentLocale.grid?.columns.freeFloat ?? '自由余裕',
   }
 
   // カラム未指定時のデフォルト組み込みカラムセット
@@ -413,6 +418,7 @@ export function getGridCellValue(
   wbsCode?: string,
   calendarOptions?: AutoScheduleOptions,
   precomputedSummary?: ReturnType<typeof calculateRowSummaryDates>,
+  taskFloatMap?: ReadonlyMap<string, TaskFloatInfo> | null,
 ): any {
   if (column.valueGetter) {
     return column.valueGetter(row, tasks, wbsCode)
@@ -443,6 +449,25 @@ export function getGridCellValue(
       return (precomputedSummary ?? calculateRowSummaryDates(tasks)).progress
     case 'deadline':
       return (precomputedSummary ?? calculateRowSummaryDates(tasks)).deadline
+    case 'totalFloat':
+    case 'freeFloat': {
+      if (!taskFloatMap || taskFloatMap.size === 0 || !tasks || tasks.length === 0) {
+        return null
+      }
+      let minVal = Infinity
+      for (let i = 0; i < tasks.length; i++) {
+        const t = tasks[i]
+        if (!t || t.type === 'summary' || (t as any).isSummary) continue
+        const info = taskFloatMap.get(t.id)
+        if (!info) continue
+        const val =
+          column.id === 'totalFloat'
+            ? (info.totalFloatWorkingDays ?? info.totalFloatDays)
+            : (info.freeFloatWorkingDays ?? info.freeFloatDays)
+        if (val < minVal) minVal = val
+      }
+      return minVal === Infinity ? null : minVal
+    }
     default:
       if (
         column.field &&
@@ -575,6 +600,15 @@ export function formatGridCellValue(
         return `${Math.round(value)}%`
       }
       return '-'
+    case 'totalFloat':
+    case 'freeFloat':
+      if (typeof value === 'number' && !Number.isNaN(value)) {
+        if (value < 0) {
+          return `-${currentLocale.duration.days(Math.abs(value))}`
+        }
+        return currentLocale.duration.days(value)
+      }
+      return '-'
     default:
       return String(value)
   }
@@ -655,7 +689,7 @@ export function isGridCellEditable(
     return Boolean(column.editable(row, tasks))
   }
 
-  if (column.id === 'wbs') {
+  if (column.id === 'wbs' || column.id === 'totalFloat' || column.id === 'freeFloat') {
     return column.editable === true && Boolean(column.valueSetter)
   }
 
@@ -1452,11 +1486,28 @@ export function compareGridRowValues(
   direction: GridSortDirection,
   wbsCodes?: Map<string, string>,
   calendarOptions?: AutoScheduleOptions,
+  taskFloatMap?: ReadonlyMap<string, TaskFloatInfo> | null,
 ): number {
   const tasksA = rowA.tasks ?? []
   const tasksB = rowB.tasks ?? []
-  const valA = getGridCellValue(column, rowA, tasksA, wbsCodes?.get(rowA.id), calendarOptions)
-  const valB = getGridCellValue(column, rowB, tasksB, wbsCodes?.get(rowB.id), calendarOptions)
+  const valA = getGridCellValue(
+    column,
+    rowA,
+    tasksA,
+    wbsCodes?.get(rowA.id),
+    calendarOptions,
+    undefined,
+    taskFloatMap,
+  )
+  const valB = getGridCellValue(
+    column,
+    rowB,
+    tasksB,
+    wbsCodes?.get(rowB.id),
+    calendarOptions,
+    undefined,
+    taskFloatMap,
+  )
   const sign = direction === 'desc' ? -1 : 1
   return comparePrecomputedGridValues(valA, valB, rowA, rowB, column, sign)
 }
@@ -1471,6 +1522,7 @@ export function sortGridRowsHierarchically(
   options?: {
     wbsCodes?: Map<string, string>
     calendarOptions?: AutoScheduleOptions
+    taskFloatMap?: ReadonlyMap<string, TaskFloatInfo> | null
   },
 ): GanttRow[] {
   if (!rows || rows.length <= 1) return [...(rows ?? [])]
@@ -1480,6 +1532,7 @@ export function sortGridRowsHierarchically(
   const sortValues = new Map<string, any>()
   const wbsCodes = options?.wbsCodes
   const calendarOptions = options?.calendarOptions
+  const taskFloatMap = options?.taskFloatMap
 
   // シュワルツ変換: 全行のソートキー値をソート前に1回だけ計算する
   for (let i = 0; i < rows.length; i++) {
@@ -1488,7 +1541,15 @@ export function sortGridRowsHierarchically(
     originalIndex.set(row.id, i)
     sortValues.set(
       row.id,
-      getGridCellValue(column, row, row.tasks ?? [], wbsCodes?.get(row.id), calendarOptions),
+      getGridCellValue(
+        column,
+        row,
+        row.tasks ?? [],
+        wbsCodes?.get(row.id),
+        calendarOptions,
+        undefined,
+        taskFloatMap,
+      ),
     )
   }
 
@@ -1571,6 +1632,8 @@ export interface GridFooterSummary {
   workingDays: number
   progress: number
   deadline: Date | null
+  minTotalFloat: number | null
+  minFreeFloat: number | null
 }
 
 /**
@@ -1579,6 +1642,7 @@ export interface GridFooterSummary {
 export function calculateGridFooterSummary(
   rows: GanttRow[],
   calendarOptions?: AutoScheduleOptions,
+  taskFloatMap?: ReadonlyMap<string, TaskFloatInfo> | null,
 ): GridFooterSummary {
   if (!rows || rows.length === 0) {
     return {
@@ -1592,6 +1656,8 @@ export function calculateGridFooterSummary(
       workingDays: 0,
       progress: 0,
       deadline: null,
+      minTotalFloat: null,
+      minFreeFloat: null,
     }
   }
 
@@ -1619,6 +1685,19 @@ export function calculateGridFooterSummary(
       ? countWorkingDays(summary.start, summary.end, calendarOptions)
       : 0
 
+  let minTotalFloat = Infinity
+  let minFreeFloat = Infinity
+  if (taskFloatMap && taskFloatMap.size > 0) {
+    for (let i = 0; i < allNormalTasks.length; i++) {
+      const info = taskFloatMap.get(allNormalTasks[i].id)
+      if (!info) continue
+      const tf = info.totalFloatWorkingDays ?? info.totalFloatDays
+      const ff = info.freeFloatWorkingDays ?? info.freeFloatDays
+      if (tf < minTotalFloat) minTotalFloat = tf
+      if (ff < minFreeFloat) minFreeFloat = ff
+    }
+  }
+
   return {
     rowCount: rows.length,
     leafRowCount: leafRows.length,
@@ -1630,6 +1709,8 @@ export function calculateGridFooterSummary(
     workingDays,
     progress: summary.progress ?? 0,
     deadline: summary.deadline,
+    minTotalFloat: minTotalFloat === Infinity ? null : minTotalFloat,
+    minFreeFloat: minFreeFloat === Infinity ? null : minFreeFloat,
   }
 }
 
@@ -1668,6 +1749,10 @@ export function getGridFooterCellValue(
       return footerSummary.taskCount > 0 ? footerSummary.progress : null
     case 'deadline':
       return footerSummary.deadline
+    case 'totalFloat':
+      return footerSummary.minTotalFloat
+    case 'freeFloat':
+      return footerSummary.minFreeFloat
     default:
       return ''
   }
@@ -1708,6 +1793,12 @@ export function formatGridFooterCellValue(
 
   if (column.id === 'workingDays' && typeof value === 'number') {
     return currentLocale.duration.days(value)
+  }
+
+  if ((column.id === 'totalFloat' || column.id === 'freeFloat') && typeof value === 'number') {
+    return value < 0
+      ? `-${currentLocale.duration.days(Math.abs(value))}`
+      : currentLocale.duration.days(value)
   }
 
   if (column.id === 'progress' && typeof value === 'number') {
@@ -1835,6 +1926,7 @@ export function formatGridRangeToTsv(
     isTimeMode?: boolean
     wbsCodes?: Map<string, string>
     calendarOptions?: AutoScheduleOptions
+    taskFloatMap?: ReadonlyMap<string, TaskFloatInfo> | null
     sanitizeFormulas?: boolean
   },
 ): { tsv: string; rowIds: string[]; columnIds: string[] } {
@@ -1852,7 +1944,15 @@ export function formatGridRangeToTsv(
     const cells: string[] = []
     for (let c = resolved.startColumnIndex; c <= resolved.endColumnIndex; c++) {
       const col = columns[c]
-      const val = getGridCellValue(col, row, tasks, wbsCode, options?.calendarOptions)
+      const val = getGridCellValue(
+        col,
+        row,
+        tasks,
+        wbsCode,
+        options?.calendarOptions,
+        undefined,
+        options?.taskFloatMap,
+      )
       const formatted = formatGridCellValue(
         col,
         val,

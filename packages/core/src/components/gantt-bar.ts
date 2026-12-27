@@ -7,6 +7,7 @@ import type {
   DependencyEndpoint,
   TaskProgressChangeEventDetail,
   TaskDeadlineChangeEventDetail,
+  TaskFloatInfo,
 } from '../core/types.js'
 import { jaLocale } from '../core/i18n.js'
 import { getPatternStyle } from '../core/patterns.js'
@@ -49,6 +50,7 @@ export class GanttBarElement extends LitElement {
   @property({ type: Boolean, reflect: true }) isExporting = false
   @property({ type: Boolean, reflect: true, attribute: 'critical-path' }) isCriticalPath = false
   @property({ type: Boolean, reflect: true, attribute: 'touch-active' }) touchActive = false
+  @property({ attribute: false }) floatInfo: TaskFloatInfo | null = null
   @state() private _dragProgress: number | null = null
   @state() private _isDraggingProgress = false
   @state() private _progressHandlePlacement: 'auto' | 'top' | 'bottom' = 'auto'
@@ -766,6 +768,57 @@ export class GanttBarElement extends LitElement {
       pointer-events: none;
       box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
       z-index: 60;
+    }
+    .float-bar-total,
+    .float-bar-free {
+      position: absolute;
+      box-sizing: border-box;
+      pointer-events: none;
+      z-index: 2;
+      border-radius: 0 3px 3px 0;
+    }
+    .float-bar-total {
+      background-color: var(--moguchart-total-float-bar-color, var(--moguchart-total-float-color, rgba(148, 163, 184, 0.45)));
+      border-top: 1px dashed rgba(100, 116, 139, 0.7);
+      border-bottom: 1px dashed rgba(100, 116, 139, 0.7);
+      border-right: 2px solid rgba(100, 116, 139, 0.85);
+    }
+    .float-bar-free {
+      background-color: var(--moguchart-free-float-bar-color, var(--moguchart-free-float-color, rgba(56, 189, 248, 0.45)));
+      border-top: 1px solid rgba(2, 132, 199, 0.7);
+      border-bottom: 1px solid rgba(2, 132, 199, 0.7);
+      border-right: 2px solid rgba(2, 132, 199, 0.85);
+    }
+    .float-bar-total.filtered-out,
+    .float-bar-free.filtered-out,
+    .float-bar-label.filtered-out {
+      opacity: 0.25;
+    }
+    .float-bar-label {
+      position: absolute;
+      transform: translateY(-50%);
+      padding: 0 4px;
+      font-size: calc(10px * var(--moguchart-font-scale, 1));
+      font-weight: 600;
+      line-height: 1.2;
+      white-space: nowrap;
+      pointer-events: none;
+      z-index: 2;
+      color: var(--moguchart-text, #475569);
+      opacity: 0.85;
+    }
+    .float-bar-label.negative {
+      color: var(--moguchart-negative-float-bar-color, var(--moguchart-negative-float-color, #ef4444));
+      font-weight: 700;
+      opacity: 1;
+    }
+    .task-group.task-negative-float .bar {
+      box-shadow: 0 0 0 1.5px var(--moguchart-negative-float-bar-color, var(--moguchart-negative-float-color, #ef4444));
+    }
+    .task-group.dragging ~ .float-bar-total,
+    .task-group.dragging ~ .float-bar-free,
+    .task-group.dragging ~ .float-bar-label {
+      opacity: 0;
     }
   `
 
@@ -2547,6 +2600,55 @@ export class GanttBarElement extends LitElement {
       (this.task as any)._isFilteredOut === true ||
       (typeof this.task.style === 'string' && /opacity:\s*0(\.\d+)?/i.test(this.task.style))
 
+    const isFloatEnabled =
+      this.option.float?.enabled === true &&
+      !isSummary &&
+      this.floatInfo !== null &&
+      this.floatInfo !== undefined
+    const floatMode = this.option.float?.mode ?? 'total'
+    const floatHeight = Math.max(6, Math.round(actualBarHeight * 0.45))
+    const floatTop = actualBarY + Math.round((actualBarHeight - floatHeight) / 2)
+    const totalFloatEndX =
+      isFloatEnabled && this.floatInfo && this.floatInfo.totalFloatMs > 0
+        ? this.getX(this.floatInfo.totalFloatEndDate)
+        : barEndEdgeX
+    const freeFloatEndX =
+      isFloatEnabled && this.floatInfo && this.floatInfo.freeFloatMs > 0
+        ? this.getX(this.floatInfo.freeFloatEndDate)
+        : barEndEdgeX
+    const totalFloatWidth = Math.max(0, totalFloatEndX - barEndEdgeX)
+    const freeFloatWidth = Math.max(0, freeFloatEndX - barEndEdgeX)
+    const showTotalFloatBar =
+      isFloatEnabled &&
+      (floatMode === 'total' || floatMode === 'both') &&
+      totalFloatWidth > 1
+    const showFreeFloatBar =
+      isFloatEnabled &&
+      (floatMode === 'free' || floatMode === 'both') &&
+      freeFloatWidth > 1
+    const isNegativeFloat = Boolean(isFloatEnabled && this.floatInfo?.isNegative)
+    const safeTotalFloatColor = sanitizeCssValue(this.option.float?.totalFloatColor, '')
+    const safeFreeFloatColor = sanitizeCssValue(this.option.float?.freeFloatColor, '')
+    const safeNegativeFloatColor = sanitizeCssValue(this.option.float?.negativeFloatColor, '')
+    const floatLabelDays =
+      isFloatEnabled && this.floatInfo
+        ? floatMode === 'free'
+          ? (this.floatInfo.freeFloatWorkingDays ?? this.floatInfo.freeFloatDays)
+          : (this.floatInfo.totalFloatWorkingDays ?? this.floatInfo.totalFloatDays)
+        : 0
+    const showFloatLabel =
+      isFloatEnabled &&
+      this.option.float?.showLabel === true &&
+      (isNegativeFloat || floatLabelDays > 0)
+    const floatLabelLeft = isNegativeFloat
+      ? barEndEdgeX + 4
+      : Math.max(
+          showTotalFloatBar ? barEndEdgeX + totalFloatWidth : barEndEdgeX,
+          showFreeFloatBar ? barEndEdgeX + freeFloatWidth : barEndEdgeX,
+        ) + 4
+    const floatLabelText =
+      floatLabelDays > 0 ? `+${floatLabelDays}d` : `${floatLabelDays}d`
+
     const ariaLocale = this.option.locale ?? jaLocale
     const ariaTaskName = this.task.name || ariaLocale.dragOverlay.noTitle
     const ariaStartStr = this.option.calendar?.pxPerMonth
@@ -2604,7 +2706,7 @@ export class GanttBarElement extends LitElement {
           `
         : ''}
       <div
-        class="task-group ${isSummary ? 'summary-task-group' : ''} ${isMilestone ? 'milestone-task-group' : ''} ${isDelayed ? 'task-delayed' : ''} ${isOverdue ? 'task-overdue' : ''} ${isFiltered ? 'filtered-out' : ''}"
+        class="task-group ${isSummary ? 'summary-task-group' : ''} ${isMilestone ? 'milestone-task-group' : ''} ${isDelayed ? 'task-delayed' : ''} ${isOverdue ? 'task-overdue' : ''} ${isNegativeFloat ? 'task-negative-float' : ''} ${isFiltered ? 'filtered-out' : ''}"
         role="button"
         aria-label="${ariaBarLabel}"
         aria-selected="${this.selected ? 'true' : 'false'}"
@@ -2616,6 +2718,7 @@ export class GanttBarElement extends LitElement {
           height: ${groupHeight}px;
           ${isDelayed ? `--moguchart-delay-color: ${delayColor};` : ''}
           ${isOverdue ? `--moguchart-overdue-color: ${overdueColor};` : ''}
+          ${isNegativeFloat && safeNegativeFloatColor ? `--moguchart-negative-float-bar-color: ${safeNegativeFloatColor};` : ''}
         "
         @pointerdown="${this.onTaskGroupPointerDown}"
         @dragstart="${this.onNativeDragStart}"
@@ -2686,6 +2789,48 @@ export class GanttBarElement extends LitElement {
             `
           : ''}
       </div>
+      ${showTotalFloatBar
+        ? html`
+            <div
+              class="float-bar-total ${isFiltered ? 'filtered-out' : ''}"
+              style="
+                left: ${barEndEdgeX}px;
+                top: ${floatTop}px;
+                width: ${totalFloatWidth}px;
+                height: ${floatHeight}px;
+                ${safeTotalFloatColor ? `--moguchart-total-float-bar-color: ${safeTotalFloatColor};` : ''}
+              "
+            ></div>
+          `
+        : ''}
+      ${showFreeFloatBar
+        ? html`
+            <div
+              class="float-bar-free ${isFiltered ? 'filtered-out' : ''}"
+              style="
+                left: ${barEndEdgeX}px;
+                top: ${floatTop}px;
+                width: ${freeFloatWidth}px;
+                height: ${floatHeight}px;
+                ${safeFreeFloatColor ? `--moguchart-free-float-bar-color: ${safeFreeFloatColor};` : ''}
+              "
+            ></div>
+          `
+        : ''}
+      ${showFloatLabel
+        ? html`
+            <div
+              class="float-bar-label ${isNegativeFloat ? 'negative' : ''} ${isFiltered ? 'filtered-out' : ''}"
+              style="
+                left: ${floatLabelLeft}px;
+                top: ${actualBarY + actualBarHeight / 2}px;
+                ${isNegativeFloat && safeNegativeFloatColor ? `--moguchart-negative-float-bar-color: ${safeNegativeFloatColor};` : ''}
+              "
+            >
+              ${floatLabelText}
+            </div>
+          `
+        : ''}
       ${showDeadlineConnector
         ? html`
             <div

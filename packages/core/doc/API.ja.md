@@ -171,6 +171,10 @@ interface GanttChartOption {
   touch?: GanttChartOptionTouch
   /** タイムライン上での新規タスク作成に関する設定 */
   taskCreation?: boolean | GanttChartOptionTaskCreation
+  /** イナズマ線（進捗線 / Progress Line）に関する設定 */
+  progressLine?: GanttChartOptionProgressLine
+  /** フロート／スラック（Total Float / Free Float）の計算・可視化に関する設定 */
+  float?: GanttChartOptionFloat
   /** 拡張プラグインの配列 */
   plugins?: GanttPlugin[]
 }
@@ -225,6 +229,9 @@ interface GanttChartOption {
 | `history-change`         | `HistoryChangeEventDetail`        | Undo / Redo の可否や履歴スタックの状態が変化したときに発火します。                           |
 | `marker-dblclick`        | `MarkerDblClickEventDetail`       | マーカーをダブルクリックしたときに発火します。                                               |
 | `marker-contextmenu`     | `MarkerContextMenuEventDetail`    | マーカーを右クリックしたときに発火します。カスタムコンテキストメニューの実装に使用します。   |
+| `time-range-click`       | `TimeRangeClickEventDetail`       | `interactive: true` のタイムライン期間ハイライト（Time Range）ラベルをクリックしたときに発火します。 |
+| `time-range-contextmenu` | `TimeRangeClickEventDetail`       | `interactive: true` のタイムライン期間ハイライト（Time Range）ラベルを右クリックしたときに発火します。 |
+| `progress-line-point-click` | `ProgressLinePointClickEventDetail` | イナズマ線（進捗線）の屈曲頂点マーカーをクリックしたときに発火します。                     |
 
 ## メソッド (Methods)
 
@@ -278,6 +285,10 @@ interface GanttChartOption {
 | `selectGridCells`          | `(range: GridCellRange \| null) => void`                                                                     | マルチカラムグリッドの指定セル範囲を選択状態（`null` で選択解除）にします。                                                                                                                                 |
 | `getSelectedGridCells`     | `() => GridCellRange \| null`                                                                                | 現在選択されているグリッドセル範囲を取得します。                                                                                                                                                            |
 | `moveGridCellSelection`    | `(dRow: number, dCol: number, extendRange: boolean, wrapRow?: boolean) => boolean`                           | 現在のセル選択位置を行・列方向に移動（`extendRange: true` の場合は範囲拡張）します。                                                                                                                        |
+| `getTaskFloats`            | `() => ScheduleFloatResult`                                                                                  | CPM 前方・後方パスに基づき、全対象タスクの Total Float / Free Float 計算結果（キャッシュ済み）を返します。                                                                                                  |
+| `getTaskFloat`             | `(taskId: string) => TaskFloatInfo \| null`                                                                  | 指定タスクIDのフロート情報（`TaskFloatInfo`）を取得します。対象外または存在しない場合は `null` を返します。                                                                                                 |
+| `getProgressLineReport`    | `(lineId?: string) => ProgressLineReport \| null`                                                            | 指定系列（省略時は先頭系列）のイナズマ線頂点リストおよび遅延サマリーレポートを取得します。                                                                                                                  |
+| `getProgressLineReports`   | `() => ProgressLineReport[]`                                                                                 | 設定された全系列（単体または `lines` 配列）のイナズマ線レポート配列を取得します。                                                                                                                           |
 | `copySelectedCellsToTsv`   | `() => string`                                                                                               | 現在選択されているグリッドセル範囲を TSV 文字列に変換して返します（`cell-copy` イベントも発火）。                                                                                                           |
 | `pasteTsvToCells`          | `(tsv: string, targetRowId?: string, targetColumnId?: string) => number`                                     | 指定セル（省略時は現在の選択起点セル）を起点として TSV 文字列を一括貼り付けし、更新されたセル数を返します（Undo / Redo 対応）。                                                                             |
 
@@ -3304,4 +3315,115 @@ chart.triggerDependencyDelete('task-1', 'task-2')
 
 // プログラムからの自動スケジューリング一括再計算
 const updatedTaskIds = chart.autoSchedule()
+```
+
+---
+
+## 期間ハイライト・イナズマ線・フロート計算の型定義
+
+### GanttChartTimeRange / TimeRangeClickEventDetail
+
+```typescript
+export type GanttTimeRangeLabelPosition = 'header' | 'body-top' | 'both' | 'none'
+
+export interface GanttChartTimeRange {
+  id: string
+  name?: string
+  start: Date
+  end: Date
+  color?: string
+  borderColor?: string
+  borderStyle?: 'solid' | 'dashed' | 'none'
+  textColor?: string
+  pattern?: 'none' | 'hatched' | GanttTaskPattern
+  labelPosition?: GanttTimeRangeLabelPosition
+  interactive?: boolean
+  style?: string
+  meta?: Record<string, unknown>
+}
+
+export interface TimeRangeClickEventDetail {
+  timeRange: GanttChartTimeRange
+  event: MouseEvent
+}
+```
+
+### GanttChartOptionProgressLine / ProgressLineReport
+
+```typescript
+export type ProgressLinePointStatus = 'behind' | 'ahead' | 'on-track' | 'skipped'
+
+export interface GanttProgressLineSeries {
+  id?: string
+  label?: string
+  baseDate?: Date
+  color?: string
+  behindColor?: string
+  aheadColor?: string
+  baseLineColor?: string
+  strokeWidth?: number
+  strokeDasharray?: string
+  pointRadius?: number
+}
+
+export interface GanttChartOptionProgressLine extends GanttProgressLineSeries {
+  enabled?: boolean
+  lines?: GanttProgressLineSeries[]
+  alignToDayStart?: boolean
+  showBaseLine?: boolean
+  colorByStatus?: boolean
+  useWorkingDays?: boolean
+  bendFutureCompleted?: boolean
+  includeSummaryRows?: boolean
+  aggregateCollapsedParents?: boolean
+  skipFilteredOut?: boolean
+  showTooltip?: boolean
+}
+```
+
+### GanttChartOptionFloat / TaskFloatInfo / ScheduleFloatResult
+
+```typescript
+export type GanttFloatDisplayMode = 'total' | 'free' | 'both'
+
+export interface GanttChartOptionFloat {
+  enabled?: boolean
+  mode?: GanttFloatDisplayMode
+  includeIndependentTasks?: boolean
+  respectConstraints?: boolean
+  respectDeadlines?: boolean
+  projectEndDate?: Date
+  totalFloatColor?: string
+  freeFloatColor?: string
+  negativeFloatColor?: string
+  showLabel?: boolean
+  showTooltip?: boolean
+}
+
+export interface TaskFloatInfo {
+  taskId: string
+  earlyStartMs: number
+  earlyFinishMs: number
+  lateStartMs: number
+  lateFinishMs: number
+  totalFloatMs: number
+  freeFloatMs: number
+  totalFloatDays: number
+  freeFloatDays: number
+  totalFloatWorkingDays?: number
+  freeFloatWorkingDays?: number
+  totalFloatEndDate: Date
+  freeFloatEndDate: Date
+  isCritical: boolean
+  isNegative: boolean
+  isConnected: boolean
+}
+
+export interface ScheduleFloatResult {
+  floats: Map<string, TaskFloatInfo>
+  criticalTaskIds: Set<string>
+  projectEndMs: number
+  hasCycle: boolean
+  cyclicTaskIds: Set<string>
+}
 ```

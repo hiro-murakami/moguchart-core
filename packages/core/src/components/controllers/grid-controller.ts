@@ -32,6 +32,7 @@ import type {
   GridSortDirection,
   GridSortState,
   RowHeaderResizeEventDetail,
+  TaskFloatInfo,
 } from '../../core/types.js'
 import { computeRowWbsCodes } from '../../core/wbs.js'
 
@@ -67,6 +68,7 @@ export interface GridControllerHost extends ReactiveControllerHost, HTMLElement 
   pluginManager: PluginManager
   getScrollContainer(): HTMLElement | null
   getAutoScheduleOptions(): AutoScheduleOptions
+  getTaskFloatMap?: () => ReadonlyMap<string, TaskFloatInfo> | null
   calculateLayout(): { layouts: Array<{ top: number; height: number }>; taskCoords: any; totalHeight: number }
   invalidateLayoutCache(): void
   syncHorizontalVirtualRange(scrollLeft: number): void
@@ -808,6 +810,7 @@ export class GridController implements ReactiveController {
         isTimeMode,
         wbsCodes,
         calendarOptions: this.host.getAutoScheduleOptions(),
+        taskFloatMap: this.host.getTaskFloatMap?.(),
       },
     )
 
