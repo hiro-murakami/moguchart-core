@@ -166,7 +166,9 @@ describe('Time Ranges DOM Rendering & Interaction', () => {
     // inline style injection is sanitized
     expect(band?.getAttribute('style')).not.toContain('evil.example')
 
-    const bodyLabel = band?.querySelector('.time-range-body-label') as HTMLElement | null
+    const bodyLabel = chart.shadowRoot?.querySelector(
+      '.time-range-body-label-container[data-time-range-label-id="freeze"] .time-range-body-label',
+    ) as HTMLElement | null
     expect(bodyLabel?.textContent?.trim()).toBe('Release Freeze')
 
     const calendar = chart.shadowRoot?.querySelector('gantt-calendar') as any

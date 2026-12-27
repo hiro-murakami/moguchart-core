@@ -203,8 +203,32 @@ export function renderProgressLineSvg(
                     : lineColor
                 : lineColor
               const hitRadius = Math.max(8, pointRadius + 4)
+              const effDays = pt.varianceWorkingDays ?? pt.varianceDays
+              const varianceLabel =
+                pt.status === 'behind'
+                  ? `-${Math.abs(effDays)}d`
+                  : pt.status === 'ahead'
+                    ? `+${Math.abs(effDays)}d`
+                    : '0d'
+              const ariaLabel = `${pt.taskName} (${Math.round(pt.progress)}%, ${varianceLabel})`
               return svg`
-                <g class="progress-line-point-group" data-status="${pt.status}" data-task-id="${pt.taskId ?? ''}">
+                <g
+                  class="progress-line-point-group"
+                  data-status="${pt.status}"
+                  data-task-id="${pt.taskId ?? ''}"
+                  role="button"
+                  tabindex="0"
+                  aria-label="${ariaLabel}"
+                  @keydown="${opts.onPointClick
+                    ? (e: KeyboardEvent) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          opts.onPointClick!(e as unknown as MouseEvent, series, pt)
+                        }
+                      }
+                    : undefined}"
+                >
                   <circle
                     class="progress-line-point"
                     cx="${pt.x}"

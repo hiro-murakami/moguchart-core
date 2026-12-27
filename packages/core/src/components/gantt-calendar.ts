@@ -1242,7 +1242,7 @@ export class GanttCalendarElement extends LitElement {
     }
     .time-range-header-bar {
       position: absolute;
-      bottom: 0;
+      top: 0;
       height: calc(16px * var(--moguchart-font-scale, 1));
       box-sizing: border-box;
       z-index: 7;
@@ -1250,6 +1250,8 @@ export class GanttCalendarElement extends LitElement {
       display: flex;
       align-items: center;
       overflow: hidden;
+      border-radius: 0 0 3px 3px;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
       transition: opacity 0.15s ease, filter 0.15s ease;
     }
     .time-range-header-bar.interactive {
@@ -1995,6 +1997,10 @@ export class GanttCalendarElement extends LitElement {
               ? safeBorder
               : (colors.timeRangeText ?? (this.theme === 'dark' ? '#93c5fd' : '#1d4ed8')),
           )
+          const headerBg =
+            this.theme === 'dark'
+              ? `color-mix(in srgb, #0f172a 78%, ${safeBorder})`
+              : `color-mix(in srgb, #ffffff 82%, ${safeBorder})`
           const borderStyle = range.borderStyle ?? 'dashed'
           const borderLeftCss =
             !item.isClippedLeft && borderStyle !== 'none'
@@ -2014,7 +2020,8 @@ export class GanttCalendarElement extends LitElement {
                 left: ${item.left}px;
                 width: ${item.width}px;
                 background-color: ${safeBg};
-                border-top: 2px solid ${safeBorder};
+                background-color: ${headerBg};
+                border-bottom: 2px solid ${safeBorder};
                 ${borderLeftCss}
                 ${borderRightCss}
                 color: ${safeText};

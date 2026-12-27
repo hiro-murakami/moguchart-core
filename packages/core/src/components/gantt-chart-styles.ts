@@ -378,21 +378,29 @@ export const ganttChartStyles = css`
   .time-range-band.time-range-hovered {
     filter: brightness(0.95) saturate(1.15);
   }
+  .time-range-body-label-container {
+    position: absolute;
+    z-index: 61;
+    pointer-events: none;
+    box-sizing: border-box;
+    overflow: hidden;
+  }
   .time-range-body-label {
     position: sticky;
-    top: 4px;
+    left: 4px;
     display: inline-block;
     max-width: calc(100% - 8px);
-    margin: 4px;
+    margin: 3px 4px;
     padding: 1px 6px;
     border-radius: 4px;
     font-size: calc(10px * var(--moguchart-font-scale, 1));
-    font-weight: 600;
+    font-weight: 700;
     line-height: 1.4;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
     box-sizing: border-box;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
     pointer-events: none;
   }
   .time-range-body-label.interactive {

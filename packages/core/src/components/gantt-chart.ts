@@ -3295,6 +3295,11 @@ export class GanttChartElement extends LitElement {
           const isInteractive = range.interactive === true
           const isHovered = this.hoveredTimeRangeId === range.id
 
+          const bodyLabelBg =
+            this.theme === 'dark'
+              ? `color-mix(in srgb, #0f172a 82%, ${safeBorder})`
+              : `color-mix(in srgb, #ffffff 88%, ${safeBorder})`
+
           return html`
             <div
               class="time-range-band ${isHovered ? 'time-range-hovered' : ''}"
@@ -3310,14 +3315,24 @@ export class GanttChartElement extends LitElement {
                 ${patternCss}
                 ${safeCustomStyle ? `${safeCustomStyle};` : ''}
               "
-            >
-              ${showBodyLabel && bodyLabelContent
-                ? html`
+            ></div>
+            ${showBodyLabel && bodyLabelContent
+              ? html`
+                  <div
+                    class="time-range-body-label-container"
+                    data-time-range-label-id="${range.id}"
+                    style="
+                      top: ${this.calendarHeight}px;
+                      left: ${item.left + labelWidth}px;
+                      width: ${item.width}px;
+                    "
+                  >
                     <span
                       class="time-range-body-label ${isInteractive ? 'interactive' : ''}"
                       style="
                         color: ${safeText};
-                        background-color: ${safeBg};
+                        background-color: ${this.theme === 'dark' ? '#0f172a' : '#ffffff'};
+                        background-color: ${bodyLabelBg};
                         border: 1px solid ${safeBorder};
                       "
                       @mouseenter="${isInteractive
@@ -3358,9 +3373,9 @@ export class GanttChartElement extends LitElement {
                     >
                       ${bodyLabelContent}
                     </span>
-                  `
-                : ''}
-            </div>
+                  </div>
+                `
+              : ''}
           `
         })}
 
