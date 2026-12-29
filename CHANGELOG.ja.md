@@ -5,6 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.11.0] - 2026-12-29
+
+### Added
+
+- **期間ハイライト帯 (`calendar.timeRanges`)**:
+  - スプリント期間・結合テスト期間・リリースフリーズなどをタイムライン全体で強調表示できる `calendar.timeRanges` を追加（ヘッダー／本文上部ラベル、塗りつぶし／斜線ハッチング背景パターン、境界線スタイル、ミニマップ表示、クリックイベントに対応）
+  - `resolveVisibleTimeRanges`、`getTimeRangePatternCss`、`ResolvedTimeRange` を公開エクスポート
+- **イナズマ線（進捗線）(`option.progressLine`)**:
+  - 稼働日計算、WBS 折りたたみ親行の集計、マルチシリーズ対応、仮想スクロール対応 SVG オーバーレイ、ツールチップ、レポート API を備えた進捗線オーバーレイ（`gantt-chart-progress-line-svg`）を追加
+  - `calculateTaskProgressVariance`、`resolveProgressLineSeriesList`、`computeProgressLine`、`computeAllProgressLines` および関連型を公開エクスポート
+- **CPM スケジュールフロート／余裕日数計算・可視化 (`option.float`)**:
+  - トータルフロート（全余裕）およびフリーフロート（自由余裕）の計算・バー右側表示、マルチカラムグリッド組み込み列（`totalFloat` / `freeFloat`）、タスクツールチップ表示、および `getTaskFloats` / `getTaskFloat` API を追加
+  - `computeScheduleFloats`、`computeAllowedFinishMs`、`ComputeScheduleFloatsOptions` を公開エクスポート
+- **React / Vue ラッパー・デモ・テスト・ドキュメント更新**:
+  - `@mogura/moguchart-react` および `@mogura/moguchart-vue` で新オプション・イベント・公開 API をサポート
+  - デモ UI、単体／パフォーマンステスト（`float.test.ts`, `progress-line.test.ts`, `time-ranges.test.ts`, `performance.test.ts`）、README、および API ドキュメントを更新
+
+### Fixed
+
+- **期間ハイライトラベルの重なり解消と進捗線ポイントのアクセシビリティ改善**:
+  - 期間ハイライトのヘッダーリボンをカレンダーヘッダー上部へ移動し、不透明なティント背景を適用して日付数字との重なりを解消
+  - 本文上部の期間ハイライトラベルをタスクバー／サマリーバーより前面の専用 z-index レイヤーで描画するよう修正
+  - 進捗線の頂点マーカーに `role="button"`、`tabindex="0"`、`aria-label`、およびキーボード操作対応を追加
+
+---
+
 ## [1.10.1] - 2026-12-20
 
 ### Changed

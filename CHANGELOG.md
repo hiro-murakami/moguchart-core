@@ -5,6 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.11.0] - 2026-12-29
+
+### Added
+
+- **Timeline Time Range Highlight Bands (`calendar.timeRanges`)**:
+  - Added `calendar.timeRanges` support to highlight periods such as sprints, integration testing windows, and release freezes across the timeline with configurable header/body labels, solid/hatched background patterns, border styles, minimap rendering, and click events.
+  - Exported `resolveVisibleTimeRanges`, `getTimeRangePatternCss`, and `ResolvedTimeRange`.
+- **Progress Line / Inazuma Line (`option.progressLine`)**:
+  - Added progress line overlay (`gantt-chart-progress-line-svg`) with working-day calculation, WBS collapsed parent aggregation, multi-series support, virtual-scroll SVG rendering, tooltips, and report APIs.
+  - Exported `calculateTaskProgressVariance`, `resolveProgressLineSeriesList`, `computeProgressLine`, `computeAllProgressLines`, and related types.
+- **CPM Schedule Float / Slack Calculation & Visualization (`option.float`)**:
+  - Added Total Float and Free Float calculation and bar visualization, built-in `totalFloat` / `freeFloat` multi-column grid columns, float details in task tooltips, and public `getTaskFloats` / `getTaskFloat` APIs.
+  - Exported `computeScheduleFloats`, `computeAllowedFinishMs`, and `ComputeScheduleFloatsOptions`.
+- **React & Vue Wrapper Updates / Docs / Tests**:
+  - Exposed the new options, events, and public APIs in `@mogura/moguchart-react` and `@mogura/moguchart-vue`.
+  - Updated demo UI, unit/performance tests (`float.test.ts`, `progress-line.test.ts`, `time-ranges.test.ts`, `performance.test.ts`), READMEs, and API documentation.
+
+### Fixed
+
+- **Time Range Label Layering & Progress Line Point Accessibility**:
+  - Moved the time range header ribbon to the top of the calendar header with an opaque tinted background to prevent date-number overlap.
+  - Rendered body-top time range labels in a dedicated z-index layer above task and summary bars.
+  - Added `role="button"`, `tabindex="0"`, `aria-label`, and keyboard activation to progress line vertex markers.
+
+---
+
 ## [1.10.1] - 2026-12-20
 
 ### Changed
