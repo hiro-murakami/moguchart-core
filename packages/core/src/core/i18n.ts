@@ -101,6 +101,14 @@ export interface MoguchartLocale {
     }
     /** 固定フッター集計行のラベル (例: "集計" / "Summary") */
     footerLabel?: string
+    /** multiselect エディタの検索プレースホルダー */
+    multiselectSearchPlaceholder?: string
+    /** multiselect エディタの候補なしメッセージ */
+    multiselectEmpty?: string
+    /** multiselect エディタの確定ボタンラベル */
+    multiselectApply?: string
+    /** multiselect エディタの全解除ボタンラベル */
+    multiselectClear?: string
   }
   /** 組み込み依存関係編集ポップオーバーの文字列 */
   dependencyPopover?: {
@@ -141,6 +149,23 @@ export interface MoguchartLocale {
     defaultName: string
     /** 履歴コマンド説明 */
     commandDescription: string
+  }
+  /** 操作履歴（Undo/Redo）コマンド説明の文字列 */
+  history?: {
+    taskCreate: string
+    taskMove: string
+    taskMoveMultiple: (count: number) => string
+    taskResize: string
+    taskCopy: string
+    taskProgress: (progress: number) => string
+    taskDeadline: string
+    rowReorder: string
+    autoSchedule: string
+    cellEdit: (columnLabel: string) => string
+    cellPaste: (count: number) => string
+    dependencyCreate: (sourceLabel: string, targetLabel: string) => string
+    dependencyUpdate: (sourceLabel: string, targetLabel: string) => string
+    dependencyDelete: (sourceLabel: string, targetLabel: string) => string
   }
   /** アクセシビリティ (WAI-ARIA) 用の文字列 */
   aria?: {
@@ -223,6 +248,10 @@ export const jaLocale: MoguchartLocale = {
       freeFloat: '自由余裕',
     },
     footerLabel: '集計',
+    multiselectSearchPlaceholder: '検索...',
+    multiselectEmpty: '該当する項目がありません',
+    multiselectApply: '確定',
+    multiselectClear: 'クリア',
   },
   dependencyPopover: {
     title: '依存関係の編集',
@@ -249,6 +278,25 @@ export const jaLocale: MoguchartLocale = {
   taskCreation: {
     defaultName: '新規タスク',
     commandDescription: 'タスク新規作成',
+  },
+  history: {
+    taskCreate: 'タスク新規作成',
+    taskMove: 'タスクの移動',
+    taskMoveMultiple: (count) => (count > 1 ? `複数タスクの移動 (${count}件)` : '複数タスクの移動'),
+    taskResize: 'タスク期間の変更',
+    taskCopy: 'タスクの複製',
+    taskProgress: (progress) => `進捗率の変更 (${progress}%)`,
+    taskDeadline: '期限の変更',
+    rowReorder: '行の並び替え',
+    autoSchedule: '自動スケジューリング',
+    cellEdit: (columnLabel) => `${columnLabel} の編集`,
+    cellPaste: (count) => `セルの一括貼り付け (${count}件)`,
+    dependencyCreate: (sourceLabel, targetLabel) =>
+      `タスク「${sourceLabel}」から「${targetLabel}」への接続線を追加`,
+    dependencyUpdate: (sourceLabel, targetLabel) =>
+      `タスク「${sourceLabel}」から「${targetLabel}」への接続線を変更`,
+    dependencyDelete: (sourceLabel, targetLabel) =>
+      `タスク「${sourceLabel}」から「${targetLabel}」への接続線を削除`,
   },
   aria: {
     chartLabel: 'ガントチャート',
@@ -333,6 +381,10 @@ export const enLocale: MoguchartLocale = {
       freeFloat: 'Free Float',
     },
     footerLabel: 'Summary',
+    multiselectSearchPlaceholder: 'Search...',
+    multiselectEmpty: 'No matching options',
+    multiselectApply: 'Apply',
+    multiselectClear: 'Clear',
   },
   dependencyPopover: {
     title: 'Edit Dependency',
@@ -360,6 +412,25 @@ export const enLocale: MoguchartLocale = {
     defaultName: 'New Task',
     commandDescription: 'Create task',
   },
+  history: {
+    taskCreate: 'Create task',
+    taskMove: 'Move task',
+    taskMoveMultiple: (count) => (count > 1 ? `Move ${count} tasks` : 'Move tasks'),
+    taskResize: 'Resize task',
+    taskCopy: 'Copy task',
+    taskProgress: (progress) => `Update progress (${progress}%)`,
+    taskDeadline: 'Update deadline',
+    rowReorder: 'Reorder rows',
+    autoSchedule: 'Auto-schedule',
+    cellEdit: (columnLabel) => `Edit ${columnLabel}`,
+    cellPaste: (count) => `Paste ${count} cell${count !== 1 ? 's' : ''}`,
+    dependencyCreate: (sourceLabel, targetLabel) =>
+      `Add dependency from "${sourceLabel}" to "${targetLabel}"`,
+    dependencyUpdate: (sourceLabel, targetLabel) =>
+      `Update dependency from "${sourceLabel}" to "${targetLabel}"`,
+    dependencyDelete: (sourceLabel, targetLabel) =>
+      `Delete dependency from "${sourceLabel}" to "${targetLabel}"`,
+  },
   aria: {
     chartLabel: 'Gantt Chart',
     toggleExpand: 'Expand row',
@@ -369,4 +440,14 @@ export const enLocale: MoguchartLocale = {
         ? `${name} (${startStr} - ${endStr}, Progress ${progress}%)`
         : `${name} (${startStr} - ${endStr})`,
   },
+}
+
+/**
+ * ロケールから操作履歴 (history) 辞書を安全に解決するヘルパー
+ */
+export function getHistoryLocale(locale?: MoguchartLocale): NonNullable<MoguchartLocale['history']> {
+  return {
+    ...jaLocale.history!,
+    ...(locale?.history ?? {}),
+  }
 }

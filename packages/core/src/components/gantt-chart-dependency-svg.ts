@@ -496,6 +496,7 @@ export function renderDependencySvg(params: DependencySvgOptions): SVGTemplateRe
   return svg`
     <svg
       class="dependency-lines"
+      part="dependency-svg"
       style="top: 0;"
       width="${getDateX(option.calendar.end) + labelWidth}"
       height="${totalHeight + calendarHeight}"

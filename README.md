@@ -30,11 +30,12 @@ A lightweight yet feature-rich Gantt chart Web Component built with Lit. Works s
   - Safe drag cancellation and snapback when cursor exits chart boundaries
   - Double-click (exposing row name DOM container via `contentTarget`) and right-click event handling
 - 🎨 **Highly Customizable**:
-  - Custom rendering for task bars, row headers, quarter/month/week/day/hour calendar cells, row header tooltips, tooltips, and drag info overlays
-  - Flexible task bar label positioning (`labelPosition: 'inside' | 'right' | 'left' | 'auto'` with smart `'auto'` overflow placement outside narrow bars)
+  - Custom rendering for task bars, row headers, quarter/month/week/day/hour calendar cells, row header tooltips, tooltips, and drag info overlays (passing `{ isExporting, theme, option, ... }` context as the 2nd argument)
+  - Flexible task bar label positioning (`labelPosition: 'inside' | 'right' | 'left' | 'auto'` with smart `'auto'` overflow placement outside narrow bars) and **Sticky Bar Labels** (`bar.stickyLabel`) that follow the visible left edge when scrolling long bars
+  - Enhanced **Tooltip Engine** (`option.tooltip`) supporting cursor-tracking (`position: 'cursor'`), viewport clamping, interactive hover-retained tooltips (`interactive`, `hideDelay`), native holiday name tooltips (`showHolidayTooltip`), and `hideTooltip()`
   - Light / Dark / System theme switching + custom color palettes
   - 13 built-in task bar fill patterns (stripes, dots, checkerboard, grid, etc.)
-  - Native CSS variable-driven styling
+  - Native CSS variable-driven styling and exposed Shadow DOM **`::part()`** styling hooks (`bar`, `bar-label`, `row`, `row-header`, `grid-cell`, `calendar`, `tooltip`, `minimap`, etc.)
 - 🔗 **Interactive Dependencies & Auto-Scheduling**:
   - Support all 4 standard dependency relationships (`FS`: Finish-to-Start, `SS`: Start-to-Start, `FF`: Finish-to-Finish, `SF`: Start-to-Finish) and lag/lead time (`lag` in minutes) via `GanttDependencyLink` (with 100% backward compatibility for string task IDs)
   - Topological cascade **Auto-Scheduling** (`autoSchedule`, `scheduleMode: 'push-only' | 'strict'`, `respectMovable`) seamlessly linked with `option.calendar` working-day settings (`calendarMode`, `nonWorkingDays`, `isHoliday`) for non-working day skipping and working-duration/lag preservation across drag/resize, multi-task move, keyboard movement, inline grid cell editing, and programmatic `chart.autoSchedule()`
@@ -66,17 +67,13 @@ A lightweight yet feature-rich Gantt chart Web Component built with Lit. Works s
   - `task-progress-change` custom event
   - Progress calculation utility functions (simple & duration-weighted row/project averages)
   - Automatic progress visualization on the overview minimap
-- 🧩 **Plugin Architecture & Custom Overlay Slot**: Modular architecture keeping the core bundle ultra-lightweight (tens of KBs) while exposing cancellable `before*` / `after*` lifecycle hooks for task creation/updates, dependency creation/updates/deletion, and grid cell edits, `onViewportChange` hooks, and a custom timeline `renderOverlay` slot.
-- 📷 **Image & PDF Export Plugin**: Full Gantt chart PNG image and multi-page PDF export powered by `@mogura/moguchart-plugin-export` (with automatic zoom normalization `normalizeZoom`, scroll position preservation, and auto-download support).
-- 📊 **Excel Spreadsheet Export Plugin**: Styled Excel (.xlsx) schedule and timeline export powered by `@mogura/moguchart-plugin-excel` (multi-language support `ja`/`en`/`zh`, WBS hierarchy preservation, frozen columns `frozenColumns` automatically synced with pinned grid columns, cell-shaded task duration bars, and holiday formatting).
+- 🧩 **Plugin Architecture, Subpath Utils & Custom Overlay Slot**: Modular architecture with zero external runtime dependencies plus a lightweight `@mogura/moguchart-core/utils` subpath export (~26 KB gzip, pure calculation & types without DOM/Custom Element side effects), cancellable `before*` / `after*` lifecycle hooks, `onViewportChange` hooks, and a custom timeline `renderOverlay` slot.
+- 📷 **Image & Multi-Page PDF Export Plugin**: Full Gantt chart PNG image and multi-page tiled PDF export (`pageSize: 'a4' | 'a3' | 'letter'`, automatic row-boundary splitting, repeated calendar & row headers per page, safe Canvas scale clamping) powered by `@mogura/moguchart-plugin-export`.
+- 📊 **Excel Spreadsheet Export Plugin**: Styled Excel (.xlsx) schedule and timeline export powered by `@mogura/moguchart-plugin-excel` (multi-language `ja`/`en`/`zh`, WBS hierarchy, pinned/frozen columns, `workingDays`/`deadline`/`totalFloat`/`freeFloat`/`baselineStart`/`baselineEnd` columns, `respectFilter`/`respectCollapsed`, custom `nonWorkingDays`, `showTimeRanges`, and holiday formatting).
 - ✨ **Advanced Integration**:
-  - External drag & drop for task creation
-  - Task move / copy modes
-  - Snap feature (time unit grid snapping, automatic monthly boundary snap in month view)
-  - `hitTest` method for calculating row ID and datetime from screen coordinates
-  - Programmatic task selection + auto-scroll (`selectTask`)
-  - Smooth programmatic scroll to any specific task (`scrollToTask`)
-  - Row layout coordinates inspection (`getRowPositions`)
+  - External drag & drop for task creation, move / copy modes, and grid snapping
+  - Typed `addEventListener` via single-source `GanttChartEventMap` and extensible `meta` fields on tasks, rows, and markers
+  - Navigation & viewport APIs: `hitTest`, `selectTask`, `scrollToTask`, `scrollToDate`, `scrollToToday`, `scrollToRow`, `expandToRow`, `getViewportState`, and `getRowPositions`
 - 🌳 **WBS (Hierarchical Tree & Collapsible Rows)**:
   - Unlimited parent-child hierarchy via `parentId`
   - Indented display with crisp inline SVG expand/collapse toggle buttons (▶/▼)
@@ -107,7 +104,7 @@ A lightweight yet feature-rich Gantt chart Web Component built with Lit. Works s
   - Automatic calculations for summary and multi-task rows (earliest start, latest end, calendar duration, weighted average progress) plus an optional **sticky summary footer row** (`option.grid.showFooter`)
   - **Hierarchical Column Sorting** (`option.grid.sortable: true`, `column-sort` event): Click column headers to sort sibling rows in ascending/descending order while preserving WBS hierarchy (with natural numeric sorting for WBS codes)
   - **Spreadsheet Cell Range Selection & TSV Copy-Paste** (`option.grid.cellSelection: true`): Click, drag, or `Shift + Arrow` to select rectangular cell ranges, and press `Ctrl/Cmd+C` / `Ctrl/Cmd+V` for Excel / Google Sheets compatible TSV copy & batch paste (with Undo/Redo integration)
-  - **Inline Cell Editing & Continuous Keyboard Navigation** (`option.grid.editable: true`): Direct editing via double-click or single-click (or `Enter` / `F2` on a selected cell), built-in editors (`text`, `number`, `date`, `datetime`, `month`, `select`) and custom DOM editor functions, spreadsheet-style `Tab` / `Shift+Tab` (next/previous editable cell with row wrap) and `Enter` / `Shift+Enter` (same column down/up) navigation (`navigateCellEdit`) that automatically skips read-only cells, automatic linkage with single-task `movable` / `resizable` / `progressResizable` settings, visual distinction between editable (`.grid-cell-editable`) and read-only (`.grid-cell-readonly`) cells, Undo/Redo history integration, and `cell-edit` events
+  - **Inline Cell Editing & Continuous Keyboard Navigation** (`option.grid.editable: true`): Direct editing via double-click or single-click (or `Enter` / `F2` on a selected cell), built-in editors (`text`, `number`, `date`, `datetime`, `month`, `select`, **`multiselect`** with chip display & search filter) and custom DOM editor functions (with `theme` & `onChange` context callbacks), spreadsheet-style `Tab` / `Shift+Tab` (next/previous editable cell with row wrap) and `Enter` / `Shift+Enter` (same column down/up) navigation (`navigateCellEdit`) that automatically skips read-only cells, automatic linkage with single-task `movable` / `resizable` / `progressResizable` settings, visual distinction between editable (`.grid-cell-editable`) and read-only (`.grid-cell-readonly`) cells, Undo/Redo history integration, and `cell-edit` events
   - Custom column definitions with `field`, `valueGetter`, `valueSetter`, `formatter`, `renderCell`, `comparator`, `footerValueGetter`, `footerFormatter`, and `renderFooterCell`, plus 2-tier layout coexistence with `customRendering.cornerContent`
   - Column header drag-resizing (`column-resize` event), **left-pinned (frozen) columns** (`pinned: 'left' | true`), and **drag-and-drop column reordering** (`reorderable`, `column-reorder` event)
   - Splitter-based area resizing with synchronized independent horizontal scrolling within the grid area (via trackpad swipe, Shift+wheel, or wheel over grid headers)

@@ -44,6 +44,10 @@ export function excelPlugin(config?: ExcelPluginConfig): GanttPlugin<ExcelPlugin
           holidayColor: opts.holidayColor ?? mergedConfig.holidayColor,
           columns: opts.columns ?? mergedConfig.defaultColumns,
           sanitizeFormulas: opts.sanitizeFormulas ?? mergedConfig.sanitizeFormulas,
+          respectFilter: opts.respectFilter ?? mergedConfig.respectFilter,
+          respectCollapsed: opts.respectCollapsed ?? mergedConfig.respectCollapsed,
+          nonWorkingDays: opts.nonWorkingDays ?? mergedConfig.nonWorkingDays,
+          showTimeRanges: opts.showTimeRanges ?? mergedConfig.showTimeRanges,
           ...opts,
         }
 

@@ -1,6 +1,7 @@
 import type { ReactiveController, ReactiveControllerHost } from 'lit'
 import type { GanttChartOption, GanttRow, GanttTask, RowReorderEventDetail } from '../../core/types.js'
 import type { GanttCommandType } from '../../core/history.js'
+import { getHistoryLocale } from '../../core/i18n.js'
 import { canDropRow, computeChildRowIds } from '../../core/wbs.js'
 import { xToDate } from '../../core/utils.js'
 import type { GanttRowElement } from '../gantt-row.js'
@@ -178,9 +179,10 @@ export class RowReorderController implements ReactiveController {
 
     filteredRows.splice(newTargetIndex, 0, ...updatedMovingRows)
 
+    const historyLocale = getHistoryLocale(this.host.option.locale)
     this.host.applyRowsChangeWithCommand(previousRows, filteredRows, {
       type: 'row-reorder',
-      description: '行の並び替え',
+      description: historyLocale.rowReorder,
     })
 
     await this.host.updateComplete

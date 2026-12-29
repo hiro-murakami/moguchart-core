@@ -5,6 +5,43 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.12.0] - 2026-12-29
+
+### Added
+
+- **ツールチップ基盤の抜本強化 (`option.tooltip`) ＆ 祝日ツールチップ**:
+  - `GanttChartOptionTooltip`（`enabled`, `delay`, `position: 'bar-center' | 'cursor'`, `interactive: boolean | ((task) => boolean)`, `hideDelay`, `viewportMargin`, `showHolidayTooltip`）を追加（既存の `option.showTooltip` / `option.tooltipDelay` と 100% 後方互換）。
+  - `position: 'cursor'` による再描画レスなカーソル X 座標追従＋ビューポート幅クランプ（`ResizeObserver` 連動）、透明ホバーブリッジ付きインタラクティブツールチップ、カレンダー日セルホバー時の `isHoliday` 祝日名標準表示、および `chart.hideTooltip()` 公開 API を実装。
+- **長期間タスクバーの Sticky ラベル追従 (`option.bar.stickyLabel` / `task.stickyLabel`)**:
+  - 横長バーをスクロールしてもバー内タスク名が可視領域の左端（`--moguchart-row-header-width` 連動）に滑らかに追従するオプトイン機能を追加（PNG/PDF エクスポート時は通常配置へ自動復帰）。
+- **ナビゲーション＆ビューポート公開 API の充実**:
+  - `scrollToDate()`, `scrollToToday()`, `scrollToRow()`, `expandToRow()`, `getViewportState()` を `GanttChartElement`（`ViewportController` へ分離）に追加し、`@mogura/moguchart-vue` でも `hideTooltip()`, `clearTooltip()`, `getDateX()`, `getScrollContainer()` と併せて公開。
+- **DX・カスタマイズ性・組み込み `multiselect` エディタ・純粋サブパス出力**:
+  - 主要要素へ Shadow DOM **`::part()`** 属性（`scroll-container`, `calendar`, `calendar-header`, `calendar-cell`, `row`, `row-header`, `grid-cell`, `grid-footer`, `bar`, `bar-label`, `progress-bar`, `baseline-bar`, `float-bar`, `deadline-marker`, `milestone`, `marker`, `time-range`, `tooltip`, `drag-overlay`, `minimap`, `dependency-svg`, `progress-line-svg`）および `exportparts` を公開。
+  - `customRendering.barContent` / `tooltip` / `rowHeaderContent` に第2引数コンテキスト（`isExporting`, `theme`, `option`, `row`, `width`, `level`, `wbsCode`）を渡すよう拡張。
+  - `GanttCellEditorContext` に `onChange` / `theme` を追加し、検索フィルタ＋チップ表示対応の組み込みグリッドエディタ **`editor: 'multiselect'`** を実装。
+  - 単一ソースの `GanttChartEventMap` / `GANTT_CHART_EVENT_NAMES` と型付き `addEventListener` / `removeEventListener`、タスク・行・マーカー共通の `meta?: Record<string, unknown>`、および DOM 副作用なしの純粋計算サブパスエクスポート **`@mogura/moguchart-core/utils`**（gzip 約 26KB）を追加。
+  - 全 Undo/Redo 操作履歴コマンド説明を `MoguchartLocale.history` 辞書で完全多言語化（日本語・英語）。
+  - 夏時間（DST）切替日を跨いでも日差・座標がズレないカレンダー日付計算ユーティリティ（`diffCalendarDays`, `diffExactCalendarDays`, `addCalendarDays`）を導入・適用。
+- **エクスポート系プラグインの最新機能パリティ追従**:
+  - **`@mogura/moguchart-plugin-excel`**: 標準キー（`workingDays`, `deadline`, `totalFloat`, `freeFloat`, `baselineStart`, `baselineEnd`）、`respectFilter`、`respectCollapsed`、カスタム `nonWorkingDays` 継承、祝日カスタム色、および `showTimeRanges` に対応（`ja`/`en`/`zh` 辞書拡充）。
+  - **`@mogura/moguchart-plugin-export`**: A4/A3/Letter 複数ページタイル PDF 出力（`pageSize`, `orientation`, `repeatCalendarHeader`, `repeatRowHeader`, `margin`）、`computePdfTileLayout()`、および巨大 Canvas 向け安全スケールガード `resolveSafeExportScale()` を追加。
+- **キーボード操作の拡充**:
+  - `Ctrl/Cmd + + / -` ズームショートカット、`Alt + Shift + ArrowLeft / ArrowRight` によるタスク期間リサイズ（制約・自動スケジュール・Undo/Redo 対応）、およびグリッドセルの `Home` / `End` / `PageUp` / `PageDown` 移動を追加。
+
+### Changed
+
+- **肥大コンポーネントの責務分離 ＆ ラッパー整合性テスト自動化**:
+  - Static CSS モジュール（`gantt-bar-styles.ts`, `gantt-row-styles.ts`, `gantt-calendar-styles.ts`）、`gantt-row-editor.ts`、および `ViewportController` を切り出して保守性を向上（100% 後方互換）。
+  - `core` / `react` / `vue` 間の全46公開イベント 1:1 整合性テストを追加。
+
+### Fixed
+
+- **キーボードタスク移動の Undo/Redo 未記録不具合を修正**: `KeyboardController` の `Shift + 矢印` 移動を `applyRowsChangeWithCommand()` 経由へ変更し、履歴コマンドとして確実に記録されるよう修正。
+- **アンマウント時のリスナー／タイマー／ポップオーバー安全性強化**: ドラッグ・リサイズ・セル編集の途中で要素が DOM から切り離された際（`disconnectedCallback`）に `window` リスナー・オートスクロールタイマー・フローティングポップオーバーが確実に解放されるよう修正。
+
+---
+
 ## [1.11.0] - 2026-12-29
 
 ### Added

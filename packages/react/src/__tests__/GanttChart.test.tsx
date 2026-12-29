@@ -1,7 +1,14 @@
 import { describe, it, expect, vi, beforeAll } from 'vitest'
 import React, { createRef } from 'react'
 import { render } from '@testing-library/react'
-import { GanttChart, GanttChartElement, type GanttRow, type GanttChartOption } from '../index'
+import {
+  GanttChart,
+  GANTT_CHART_REACT_EVENTS,
+  GANTT_CHART_EVENT_NAMES,
+  GanttChartElement,
+  type GanttRow,
+  type GanttChartOption,
+} from '../index'
 
 beforeAll(() => {
   globalThis.ResizeObserver = class ResizeObserver {
@@ -253,5 +260,20 @@ describe('GanttChart (React Wrapper)', () => {
       })
     )
     expect(handleProgressLinePointClick).toHaveBeenCalledTimes(1)
+  })
+
+  it('stays in 1:1 parity with core GANTT_CHART_EVENT_NAMES and exposes v1.12 imperative methods via ref', () => {
+    const reactEventNames = Object.values(GANTT_CHART_REACT_EVENTS).sort()
+    const coreEventNames = [...GANTT_CHART_EVENT_NAMES].sort()
+    expect(reactEventNames).toEqual(coreEventNames)
+
+    const ref = createRef<GanttChartElement>()
+    render(<GanttChart ref={ref} rows={sampleRows} option={sampleOption} />)
+    expect(typeof ref.current?.scrollToDate).toBe('function')
+    expect(typeof ref.current?.scrollToToday).toBe('function')
+    expect(typeof ref.current?.scrollToRow).toBe('function')
+    expect(typeof ref.current?.expandToRow).toBe('function')
+    expect(typeof ref.current?.getViewportState).toBe('function')
+    expect(typeof ref.current?.hideTooltip).toBe('function')
   })
 })

@@ -29,11 +29,12 @@ Vue, React, Angular, Svelte など、どのフレームワークでも動作す�
   - 複数タスクの選択＆一括ドラッグ（Ctrl/Cmd + クリック、矩形選択）
   - ダブルクリック（`contentTarget` で行名DOM要素の直接参照に対応）や右クリックイベントのハンドリング
 - 🎨 **高度なカスタマイズ**:
-  - タスクバー、行ヘッダー、四半期/月/週/日/時間カレンダーセル、ツールチップ、ドラッグ情報のコンテンツを自由にレンダリング可能
-  - タスクバー名ラベルの柔軟な配置制御（`labelPosition: 'inside' | 'right' | 'left' | 'auto'`：バー幅が狭い場合のみ自動で右外側へ退避する `'auto'` モード対応）
+  - タスクバー、行ヘッダー、四半期/月/週/日/時間カレンダーセル、ツールチップ、ドラッグ情報のコンテンツを自由にレンダリング可能（第2引数コンテキスト `{ isExporting, theme, option, ... }` 受け渡し対応）
+  - タスクバー名ラベルの柔軟な配置制御（`labelPosition: 'inside' | 'right' | 'left' | 'auto'`）に加え、長期間バーの横スクロール時にラベルが可視左端へ追従する **Sticky ラベル (`option.bar.stickyLabel`)** に対応
+  - カーソル位置追従（`position: 'cursor'`）・画面端クランプ・ホバー維持インタラクティブ化（`interactive`, `hideDelay`）・祝日名標準表示（`showHolidayTooltip`）・`hideTooltip()` を備えた **強化ツールチップ基盤 (`option.tooltip`)**
   - ライト/ダーク/システムテーマの切り替え＋カスタムカラーテーマ
   - タスクバーの塗りつぶしパターン（ストライプ、ドット、チェッカーボードなど13種類）
-  - CSSによるスタイリング
+  - CSS 変数および Shadow DOM **`::part()`** 公開パーツ（`bar`, `bar-label`, `row`, `row-header`, `grid-cell`, `calendar`, `tooltip`, `minimap` 等）による柔軟な外部スタイリング
 - 🔗 **依存関係の対話的操作 ＆ 自動スケジューリング**:
   - 4種類の標準依存関係タイプ（`FS`: 終了-開始、`SS`: 開始-開始、`FF`: 終了-終了、`SF`: 開始-終了）およびラグ・リード期間（`lag`: 分単位）を `GanttDependencyLink` で指定可能（文字列タスクIDとも100%後方互換）
   - トポロジカルソートによる **自動スケジューリング（Auto-Scheduling）** に対応（`autoSchedule`, `scheduleMode: 'push-only' | 'strict'`, `respectMovable`）。`option.calendar` の稼働日設定（`calendarMode`, `nonWorkingDays`, `isHoliday`）と連動した非稼働日スキップと実稼働期間・ラグ維持、ドラッグ移動・リサイズ、複数選択移動、キーボード移動、グリッドのインラインセル編集、および `chart.autoSchedule()` メソッドと完全連動
@@ -63,16 +64,13 @@ Vue, React, Angular, Svelte など、どのフレームワークでも動作す�
   - サマリータスク（親集計バー）への進捗ラベル自動表示および専用カスタム色（`summaryColor`）対応
   - 進捗変更イベント（`task-progress-change`）の発火
   - 行・プロジェクト全体の進捗率計算ユーティリティ関数
-- 🧩 **プラグインアーキテクチャ ＆ オーバーレイ描画スロット**: コア本体を超軽量（数十KB）に保ちつつ、タスク作成/更新・依存関係作成/更新/削除・セル編集のキャンセル可能な `before*` / `after*` ライフサイクルフック、`onViewportChange` フック、およびタイムライン上へのカスタムオーバーレイ描画スロット（`renderOverlay`）により高度な機能拡張が可能
-- 📷 **画像・PDFエクスポート（プラグイン）**: `@mogura/moguchart-plugin-export` による PNG画像およびPDF形式でのガントチャート全体エクスポート（自動ダウンロード対応、エクスポート時のズーム正規化 `normalizeZoom`、スクロール位置保持）
-- 📊 **Excelタイムラインエクスポート（プラグイン）**: `@mogura/moguchart-plugin-excel` によるカレンダー日付列にタスク期間が色塗りされた工程表・タイムライン付き Excel (.xlsx) エクスポート（多言語対応 `ja`/`en`/`zh`、WBS階層構造保持、グリッド左固定列と連動したウィンドウ枠固定 `frozenColumns`、土日祝日の色分け）
+- 🧩 **プラグインアーキテクチャ・サブパスユーティリティ ＆ オーバーレイ描画スロット**: 外部ランタイム依存ゼロの設計に加え、DOM 登録副作用なしで純粋計算モジュールのみを読み込める `@mogura/moguchart-core/utils` サブパスエクスポート（gzip 約 26KB）、キャンセル可能な `before*` / `after*` ライフサイクルフック、`onViewportChange` フック、およびタイムライン上へのカスタムオーバーレイ描画スロット（`renderOverlay`）を提供
+- 📷 **画像・マルチページPDFエクスポート（プラグイン）**: `@mogura/moguchart-plugin-export` による PNG 画像および A4/A3/Letter 複数ページタイル分割 PDF（行境界分割、カレンダーヘッダー＆行ヘッダー毎ページ再掲、巨大 Canvas 安全スケールガード、ズーム正規化 `normalizeZoom`）エクスポート
+- 📊 **Excelタイムラインエクスポート（プラグイン）**: `@mogura/moguchart-plugin-excel` による工程表・タイムライン付き Excel (.xlsx) エクスポート（多言語 `ja`/`en`/`zh`、WBS 階層・左固定列連動、`workingDays`/`deadline`/`totalFloat`/`freeFloat`/`baselineStart`/`baselineEnd` 列対応、`respectFilter`/`respectCollapsed`、カスタム `nonWorkingDays`、`showTimeRanges`、土日祝日の色分け）
 - ✨ **高度なインテグレーション**:
-  - 外部からのドラッグ＆ドロップによるタスク作成
-  - タスクの移動/コピーモード
-  - スナップ機能（時間単位でのグリッドスナップ）
-  - 座標から行・日時を取得する `hitTest` メソッド
-  - プログラムによるタスク選択＋自動スクロール (`selectTask`)
-  - 目的のタスクへスムーズに移動するスクロールメソッド (`scrollToTask`)
+  - 外部からのドラッグ＆ドロップによるタスク作成、移動/コピーモード、スナップ機能
+  - `GanttChartEventMap` による型付き `addEventListener` とタスク／行／マーカー共通の `meta` 拡張フィールド
+  - ナビゲーション＆ビューポート API: `hitTest`, `selectTask`, `scrollToTask`, `scrollToDate`, `scrollToToday`, `scrollToRow`, `expandToRow`, `getViewportState`, `getRowPositions`
 - 🌳 **WBS（階層ツリー・展開/折りたたみ）**:
   - `parentId` による無制限の親子階層構造
   - インデント表示と視認性に優れたインラインSVG開閉トグルボタン（▶/▼）

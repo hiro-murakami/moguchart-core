@@ -83,6 +83,12 @@ chart.use(
 | `scale` | `number` | `2` | Resolution multiplier for PNG rendering |
 | `splitHeight` | `number` | `undefined` | Split height in pixels for vertical multi-page division with repeating calendar headers |
 | `normalizeZoom` | `boolean` | `true` | Temporarily normalize zoom level to 100% (baseline scale) during export |
+| `pageSize` | `'auto' \| 'a4' \| 'a3' \| 'letter'` | `'auto'` | PDF page size. Specifying `'a4'`, `'a3'`, or `'letter'` enables multi-page 2D tile pagination aligned to row boundaries |
+| `orientation` | `'auto' \| 'landscape' \| 'portrait'` | `'auto'` | PDF page orientation |
+| `repeatCalendarHeader` | `boolean` | `true` | Repeat calendar header at the top of each tiled PDF page |
+| `repeatRowHeader` | `boolean` | `true` | Repeat row header on the left edge of horizontally tiled PDF pages |
+| `margin` | `number` | `10` | Page margin in millimeters for tiled PDF export |
+| `maxCanvasPixels` | `number` | `67108864` | Safe canvas total pixel guard; automatically clamps scale on oversized charts |
 
 ## License
 

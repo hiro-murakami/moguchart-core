@@ -3427,3 +3427,58 @@ export interface ScheduleFloatResult {
   cyclicTaskIds: Set<string>
 }
 ```
+
+
+---
+
+## v1.12.0 追加 API リファレンス
+
+### `GanttChartOptionTooltip` (`option.tooltip`)
+
+```typescript
+export interface GanttChartOptionTooltip {
+  enabled?: boolean
+  delay?: number
+  position?: 'bar-center' | 'cursor'
+  interactive?: boolean | ((task: GanttTask) => boolean)
+  hideDelay?: number
+  viewportMargin?: number
+  showHolidayTooltip?: boolean
+}
+```
+
+### Sticky ラベル (`option.bar.stickyLabel` / `task.stickyLabel`)
+
+- `option.bar.stickyLabel?: boolean`（デフォルト: `false`）
+- `task.stickyLabel?: boolean`（タスク個別上書き）
+
+### ナビゲーション・ビューポート・ツールチップ制御メソッド
+
+- `chart.scrollToDate(date: Date, options?: ScrollToDateOptions): void`
+- `chart.scrollToToday(options?: ScrollToDateOptions): void`
+- `chart.scrollToRow(rowId: string, options?: ScrollToRowOptions): boolean`
+- `chart.expandToRow(rowId: string, options?: ExpandToRowOptions): boolean`
+- `chart.getViewportState(): GanttViewportState`
+- `chart.hideTooltip(): void`
+
+### カスタムレンダリング第2引数コンテキスト & エディタ拡張
+
+- `customRendering.barContent(task, context?: BarContentRenderContext)`
+- `customRendering.tooltip(task, context?: TooltipRenderContext)`
+- `customRendering.rowHeaderContent(row, context?: RowHeaderRenderContext)`
+- `GanttCellEditorContext.onChange?: (currentValue: any) => void` / `theme?: 'light' | 'dark'`
+- 組み込みグリッドエディタ: `GanttColumn.editor = 'multiselect'`
+
+### Shadow DOM `::part()` 公開パーツ一覧
+
+`scroll-container`, `calendar`, `calendar-header`, `calendar-cell`, `row`, `row-header`, `grid-cell`, `grid-footer`, `bar`, `bar-label`, `progress-bar`, `baseline-bar`, `float-bar`, `deadline-marker`, `milestone`, `marker`, `time-range`, `tooltip`, `drag-overlay`, `minimap`, `dependency-svg`, `progress-line-svg`
+
+### 純粋計算サブパスエクスポート & DST 日付ユーティリティ
+
+- サブパスインポート: `import { computeScheduleFloats, diffCalendarDays } from '@mogura/moguchart-core/utils'`
+- `diffCalendarDays(start: Date, end: Date): number`
+- `diffExactCalendarDays(start: Date, end: Date): number`
+- `addCalendarDays(date: Date, days: number): Date`
+- 単一ソースイベントマップ: `GanttChartEventMap`, `GANTT_CHART_EVENT_NAMES`
+- 共通拡張フィールド: `GanttTask.meta`, `GanttRow.meta`, `GanttMarker.meta`
+- 操作履歴ロケール辞書: `MoguchartLocale.history`, `getHistoryLocale(locale)`

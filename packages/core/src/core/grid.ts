@@ -18,6 +18,7 @@ import {
   snapToWorkingStartMs,
   type AutoScheduleOptions,
 } from './auto-schedule.js'
+import { diffCalendarDays } from './date-utils.js'
 import { formatDuration, isMilestoneTask } from './utils.js'
 
 /**
@@ -117,16 +118,13 @@ export function calculateRowSummaryDates(tasks: GanttTask[]): {
   const startDate = new Date(minStart)
   const endDate = new Date(maxEnd)
 
-  // カレンダー日数スパン (開始日から終了日までの日数)
-  const msPerDay = 1000 * 60 * 60 * 24
-  // 日付境界を考慮した実日数計算
-  const startDay = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate()).getTime()
-  const endDay = new Date(endDate.getFullYear(), endDate.getMonth(), endDate.getDate()).getTime()
+  // カレンダー日数スパン (DST を跨いでも正確に日差を算出)
+  const calendarDayDiff = diffCalendarDays(startDate, endDate)
   const allMilestones = tasks.length > 0 && tasks.every((t) => isMilestoneTask(t))
   const durationDays =
-    allMilestones && endDay <= startDay
+    allMilestones && calendarDayDiff <= 0
       ? 0
-      : Math.max(1, Math.round((endDay - startDay) / msPerDay))
+      : Math.max(1, calendarDayDiff)
   const durationMs = allMilestones && maxEnd <= minStart ? 0 : Math.max(0, maxEnd - minStart)
 
   const calculatedProgress =
@@ -610,6 +608,17 @@ export function formatGridCellValue(
       }
       return '-'
     default:
+      if (Array.isArray(value)) {
+        const opts =
+          typeof column.editorOptions === 'function'
+            ? column.editorOptions(row, tasks)
+            : column.editorOptions
+        if (Array.isArray(opts) && opts.length > 0) {
+          const labelMap = new Map<string, string>(opts.map((o) => [String(o.value), o.label]))
+          return value.map((v) => labelMap.get(String(v)) ?? String(v)).join(', ')
+        }
+        return value.map((v) => String(v)).join(', ')
+      }
       return String(value)
   }
 }
@@ -1012,6 +1021,10 @@ export function formatGridCellEditValue(
     return ''
   }
 
+  if (Array.isArray(value)) {
+    return value.map((v) => String(v)).join(', ')
+  }
+
   return String(value)
 }
 
@@ -1372,7 +1385,20 @@ export function applyGridCellEdit(
     default: {
       if (column.field && !isUnsafePropertyKey(column.field)) {
         let nextVal: any = rawInputValue
-        if (editorType === 'number' && typeof rawInputValue === 'string') {
+        if (editorType === 'multiselect') {
+          if (Array.isArray(rawInputValue)) {
+            nextVal = [...rawInputValue]
+          } else if (typeof rawInputValue === 'string') {
+            nextVal = rawInputValue
+              .split(',')
+              .map((s) => s.trim())
+              .filter((s) => s.length > 0)
+          } else if (rawInputValue === null || rawInputValue === undefined) {
+            nextVal = []
+          } else {
+            nextVal = [rawInputValue]
+          }
+        } else if (editorType === 'number' && typeof rawInputValue === 'string') {
           if (rawInputValue.trim() === '') {
             nextVal = undefined
           } else {
@@ -1386,6 +1412,14 @@ export function applyGridCellEdit(
         const prevVal = Object.prototype.hasOwnProperty.call(row, column.field)
           ? (row as any)[column.field]
           : undefined
+        if (
+          Array.isArray(prevVal) &&
+          Array.isArray(nextVal) &&
+          prevVal.length === nextVal.length &&
+          prevVal.every((item, idx) => item === nextVal[idx])
+        ) {
+          return { changed: false, oldValue: prevVal, newValue: nextVal }
+        }
         if (prevVal === nextVal) {
           return { changed: false, oldValue: prevVal, newValue: nextVal }
         }

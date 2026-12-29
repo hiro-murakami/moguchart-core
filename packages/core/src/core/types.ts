@@ -66,6 +66,8 @@ export interface GanttMarker {
   fontSize?: MarkerFontSize
   /** マーカーのカスタムスタイル (CSS文字列) */
   style?: string
+  /** 任意の付帯メタデータ */
+  meta?: Record<string, unknown>
 }
 
 /**
@@ -181,6 +183,8 @@ export interface GanttTask {
   labelStyle?: string
   /** バーのラベル表示位置（未指定時は option.bar.labelPosition に準ずる） */
   labelPosition?: GanttBarLabelPosition
+  /** 長期間バーのスクロール時にラベルを可視左端へ追従させるか（未指定時は option.bar.stickyLabel に準ずる） */
+  stickyLabel?: boolean
   /** バーの塗りつぶしパターン */
   pattern?: GanttTaskPattern
   /** 依存関係にある先行タスクの配列（タスクID文字列またはGanttDependencyLink） */
@@ -213,6 +217,8 @@ export interface GanttTask {
   constraintType?: TaskConstraintType
   /** スケジュール制約の基準日時 */
   constraintDate?: Date
+  /** 任意の付帯メタデータ */
+  meta?: Record<string, unknown>
 }
 
 /**
@@ -241,6 +247,8 @@ export interface GanttRow {
   summaryColor?: string
   /** WBSコード (例: "1.2.1") */
   wbsCode?: string
+  /** 任意の付帯メタデータ */
+  meta?: Record<string, unknown>
 }
 
 /**
@@ -263,6 +271,8 @@ export interface GanttChartOptionBar {
   cornerRadius?: number
   /** タスク名ラベルの表示位置 ('inside' | 'right' | 'left' | 'auto'、デフォルト: 'inside') */
   labelPosition?: GanttBarLabelPosition
+  /** 長期間バーの横スクロール時にバー内ラベルを可視領域の左端へ追従させるか (デフォルト: false) */
+  stickyLabel?: boolean
   /** マイルストーンタスク (type === 'milestone') のデフォルト描画色 (CSSカラー文字列、デフォルト: '#8b5cf6') */
   milestoneColor?: string
 }
@@ -545,15 +555,59 @@ export interface ChartBackgroundCellContext {
 }
 
 /**
+ * customRendering.barContent に渡される第2引数コンテキスト
+ */
+export interface BarContentRenderContext {
+  /** タスクが属する行データ */
+  row?: GanttRow
+  /** PNG/PDF エクスポート描画中かどうか */
+  isExporting: boolean
+  /** 現在の適用テーマ ('light' | 'dark') */
+  theme: 'light' | 'dark'
+  /** ガントチャートのオプション設定 */
+  option: GanttChartOption
+  /** バーの描画幅 (px) */
+  width: number
+}
+
+/**
+ * customRendering.tooltip に渡される第2引数コンテキスト
+ */
+export interface TooltipRenderContext {
+  /** PNG/PDF エクスポート描画中かどうか */
+  isExporting: boolean
+  /** 現在の適用テーマ ('light' | 'dark') */
+  theme: 'light' | 'dark'
+  /** ガントチャートのオプション設定 */
+  option: GanttChartOption
+}
+
+/**
+ * customRendering.rowHeaderContent に渡される第2引数コンテキスト
+ */
+export interface RowHeaderRenderContext {
+  /** PNG/PDF エクスポート描画中かどうか */
+  isExporting: boolean
+  /** 現在の適用テーマ ('light' | 'dark') */
+  theme: 'light' | 'dark'
+  /** ガントチャートのオプション設定 */
+  option: GanttChartOption
+  /** WBS 階層レベル (0始まり) */
+  level: number
+  /** WBS コード */
+  wbsCode?: string
+}
+
+/**
  * カスタムレンダリングに関するオプション
  */
 export interface GanttChartOptionCustomRendering {
   /** バーのコンテンツをレンダリングする関数 */
-  barContent?: (task: GanttTask) => string | unknown
+  barContent?: (task: GanttTask, context?: BarContentRenderContext) => string | unknown
   /** 行ヘッダーのコンテンツをレンダリングする関数 */
-  rowHeaderContent?: (row: GanttRow) => string | unknown
+  rowHeaderContent?: (row: GanttRow, context?: RowHeaderRenderContext) => string | unknown
   /** ツールチップのコンテンツをレンダリングする関数 */
-  tooltip?: (task: GanttTask) => string | unknown
+  tooltip?: (task: GanttTask, context?: TooltipRenderContext) => string | unknown
   /** ドラッグ中の情報オーバーレイのコンテンツをレンダリングする関数 */
   dragInfo?: (task: GanttTask, newStart: Date, newEnd: Date, targetRow?: GanttRow) => string | unknown
   /** 行ヘッダーの左上コーナーセルのコンテンツをレンダリングする関数 */
@@ -647,6 +701,26 @@ export interface GanttChartOptionDependency {
 }
 
 /**
+ * ツールチップの表示・追従・インタラクティブ動作に関する詳細オプション
+ */
+export interface GanttChartOptionTooltip {
+  /** ツールチップを表示するか (未指定時は option.showTooltip にフォールバック、デフォルト: true) */
+  enabled?: boolean
+  /** 表示までの遅延時間 ms (未指定時は option.tooltipDelay にフォールバック、デフォルト: 500) */
+  delay?: number
+  /** ツールチップの X 座標基準 ('bar-center': バー中央 [デフォルト] | 'cursor': カーソル X 座標追従) */
+  position?: 'bar-center' | 'cursor'
+  /** ツールチップ上へカーソルを移しても閉じずクリック操作可能にするか (デフォルト: false) */
+  interactive?: boolean | ((task: GanttTask) => boolean)
+  /** interactive 時のバー／ツールチップ離脱後の非表示猶予時間 ms (デフォルト: 200) */
+  hideDelay?: number
+  /** ビューポート端からのクランプ余白 px (デフォルト: 6) */
+  viewportMargin?: number
+  /** isHoliday が返す { name } メタデータをカレンダーヘッダー日セルのホバー時にツールチップ表示するか (デフォルト: true) */
+  showHolidayTooltip?: boolean
+}
+
+/**
  * ガントチャート全体のオプション設定
  */
 export interface GanttChartOption {
@@ -662,6 +736,8 @@ export interface GanttChartOption {
   tooltipDelay?: number
   /** ツールチップを表示するかどうか */
   showTooltip?: boolean
+  /** ツールチップの詳細設定（カーソル追従・インタラクティブ化・祝日ツールチップ等） */
+  tooltip?: GanttChartOptionTooltip
   /** ドラッグ中の情報オーバーレイを表示するかどうか */
   showDragInfoOverlay?: boolean
   /** テーマ ('light' | 'dark' | 'system') */
@@ -1804,6 +1880,20 @@ export interface ExportImageOptions {
   scale?: number
   /** 画像を指定したピクセル数で縦に分割し、分割位置にカレンダー（ヘッダー）を挿入する。未指定時は分割しない */
   splitHeight?: number
+  /** エクスポート時に一時的にズーム倍率を100%に正規化するかどうか。デフォルト: true */
+  normalizeZoom?: boolean
+  /** PDF の用紙サイズ ('auto': チャート単一ページ [デフォルト] | 'a4' | 'a3' | 'letter') */
+  pageSize?: 'auto' | 'a4' | 'a3' | 'letter'
+  /** PDF の向き ('auto' | 'landscape' | 'portrait'。デフォルト: 'auto') */
+  orientation?: 'auto' | 'landscape' | 'portrait'
+  /** マルチページ PDF 分割時に各ページ上部へカレンダーヘッダーを再掲するか (デフォルト: true) */
+  repeatCalendarHeader?: boolean
+  /** マルチページ PDF 横分割時に各ページ左端へ行ヘッダーを再掲するか (デフォルト: true) */
+  repeatRowHeader?: boolean
+  /** マルチページ PDF のページ余白 (mm、デフォルト: 10) */
+  margin?: number
+  /** 巨大チャート描画時の Canvas 最大総ピクセル数ガード (デフォルト: 67108864) */
+  maxCanvasPixels?: number
 }
 
 /**
@@ -1844,7 +1934,7 @@ export type GanttBuiltinColumnId =
 /**
  * インラインエディタの種類
  */
-export type GanttColumnEditorType = 'text' | 'number' | 'date' | 'datetime' | 'month' | 'select'
+export type GanttColumnEditorType = 'text' | 'number' | 'date' | 'datetime' | 'month' | 'select' | 'multiselect'
 
 /**
  * セレクトボックス型エディタの選択肢定義
@@ -1877,6 +1967,10 @@ export interface GanttCellEditorContext<TRow = GanttRow, TTask = GanttTask> {
   tasks: TTask[]
   /** カラム定義 */
   column: GanttColumn<TRow, TTask>
+  /** 現在の適用テーマ ('light' | 'dark') */
+  theme?: 'light' | 'dark'
+  /** 編集途中の現在値をホスト行へ同期するコールバック（別セルクリック時の自動確定等に利用） */
+  onChange?: (currentValue: any) => void
   /** 編集を確定して反映するコールバック（navigationDirection 指定時は確定後に隣接セルへ移動） */
   commit: (newValue: any, navigationDirection?: GridCellNavigationDirection) => void
   /** 編集をキャンセルして閉じるコールバック */
@@ -2249,6 +2343,92 @@ export interface FilterChangeEventDetail {
   /** フィルタリング評価結果 */
   result: GanttFilterResult
 }
+
+/**
+ * scrollToDate / scrollToToday のオプション
+ */
+export interface ScrollToDateOptions {
+  /** タイムライン可視領域内での水平配置 ('start': 左端 | 'center': 中央 [デフォルト] | 'end': 右端) */
+  align?: 'start' | 'center' | 'end'
+  /** スクロール挙動 ('auto' | 'smooth' | 'instant'。デフォルト: 'smooth') */
+  behavior?: ScrollBehavior
+}
+
+/**
+ * scrollToRow のオプション
+ */
+export interface ScrollToRowOptions {
+  /** 可視領域内での垂直配置 ('start': 上端 | 'center': 中央 | 'nearest': 最小移動 [デフォルト]) */
+  align?: 'start' | 'center' | 'nearest'
+  /** スクロール挙動 ('auto' | 'smooth' | 'instant'。デフォルト: 'smooth') */
+  behavior?: ScrollBehavior
+}
+
+/**
+ * expandToRow のオプション
+ */
+export interface ExpandToRowOptions {
+  /** 親行を展開した後に対象行へスクロールするか (デフォルト: true) */
+  scroll?: boolean
+  /** スクロール時の垂直配置 */
+  align?: 'start' | 'center' | 'nearest'
+  /** スクロール挙動 */
+  behavior?: ScrollBehavior
+}
+
+/**
+ * GanttChartElement が発火する全公開カスタムイベントの型マップ（単一ソース）
+ */
+export interface GanttChartEventMap {
+  'chart-contextmenu': CustomEvent<ChartContextMenuEventDetail>
+  'minimap-move': CustomEvent<MinimapMoveEventDetail>
+  'minimap-resize': CustomEvent<MinimapResizeEventDetail>
+  'minimap-collapse': CustomEvent<MinimapCollapseEventDetail>
+  'task-update': CustomEvent<TaskUpdateEventDetail>
+  'bar-hover': CustomEvent<BarHoverEventDetail>
+  'task-click': CustomEvent<TaskClickEventDetail>
+  'task-dblclick': CustomEvent<TaskClickEventDetail>
+  'task-contextmenu': CustomEvent<TaskContextMenuEventDetail>
+  'task-drop': CustomEvent<TaskDropEventDetail>
+  'row-reordered': CustomEvent<RowReorderEventDetail>
+  'row-header-resize': CustomEvent<RowHeaderResizeEventDetail>
+  'row-selection-change': CustomEvent<RowSelectionChangeEventDetail>
+  'bar-selection-change': CustomEvent<BarSelectionChangeEventDetail>
+  'row-header-click': CustomEvent<RowHeaderClickEventDetail>
+  'row-header-dblclick': CustomEvent<RowHeaderDblClickEventDetail>
+  'row-header-contextmenu': CustomEvent<RowHeaderContextMenuEventDetail>
+  'row-toggle-collapse': CustomEvent<RowToggleCollapseEventDetail>
+  'dependency-create': CustomEvent<DependencyCreateEventDetail>
+  'dependency-click': CustomEvent<DependencyClickEventDetail>
+  'dependency-edit': CustomEvent<DependencyEditEventDetail>
+  'dependency-delete': CustomEvent<DependencyDeleteEventDetail>
+  'dependency-select': CustomEvent<DependencySelectEventDetail>
+  'dependency-update': CustomEvent<DependencyUpdateEventDetail>
+  'marker-dblclick': CustomEvent<MarkerDblClickEventDetail>
+  'marker-contextmenu': CustomEvent<MarkerContextMenuEventDetail>
+  'task-create': CustomEvent<TaskCreateEventDetail>
+  'task-delete': CustomEvent<TaskDeleteEventDetail>
+  'zoom-change': CustomEvent<ZoomChangeEventDetail>
+  'task-progress-change': CustomEvent<TaskProgressChangeEventDetail>
+  'task-deadline-change': CustomEvent<TaskDeadlineChangeEventDetail>
+  'command': CustomEvent<CommandEventDetail>
+  'history-change': CustomEvent<HistoryChangeEventDetail>
+  'column-resize': CustomEvent<ColumnResizeEventDetail>
+  'column-reorder': CustomEvent<ColumnReorderEventDetail>
+  'column-sort': CustomEvent<ColumnSortEventDetail>
+  'cell-selection-change': CustomEvent<CellSelectionChangeEventDetail>
+  'cell-copy': CustomEvent<CellCopyEventDetail>
+  'cell-paste': CustomEvent<CellPasteEventDetail>
+  'cell-edit': CustomEvent<CellEditEventDetail>
+  'rows-change': CustomEvent<RowsChangeEventDetail>
+  'calendar-range-change': CustomEvent<CalendarRangeChangeEventDetail>
+  'filter-change': CustomEvent<FilterChangeEventDetail>
+  'time-range-click': CustomEvent<TimeRangeClickEventDetail>
+  'time-range-contextmenu': CustomEvent<TimeRangeClickEventDetail>
+  'progress-line-point-click': CustomEvent<ProgressLinePointClickEventDetail>
+}
+
+export type GanttChartEventName = keyof GanttChartEventMap
 
 
 

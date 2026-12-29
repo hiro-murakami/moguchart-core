@@ -2,13 +2,17 @@ import type { ReactiveController, ReactiveControllerHost } from 'lit'
 import type {
   BarSelectionChangeEventDetail,
   GanttChartOption,
+  GanttColumn,
   GanttRow,
   GanttTaskMoveMode,
   GridCellRange,
   TaskDeleteEventDetail,
 } from '../../core/types.js'
+import type { GanttCommandType } from '../../core/history.js'
+import { getHistoryLocale } from '../../core/i18n.js'
 import { createNonWorkingDayChecker, propagateAutoSchedule } from '../../core/auto-schedule.js'
-import { clampMovedTaskDates } from './constraint-drag-guide.js'
+import { isMilestoneTask } from '../../core/utils.js'
+import { clampMovedTaskDates, clampResizedTaskDates } from './constraint-drag-guide.js'
 
 export interface KeyboardControllerHost extends ReactiveControllerHost, HTMLElement {
   option: GanttChartOption
@@ -17,6 +21,8 @@ export interface KeyboardControllerHost extends ReactiveControllerHost, HTMLElem
   selectedTasks: Set<string>
   selectedDependency: { sourceTaskId: string; targetTaskId: string } | null
   selectedCellRange?: GridCellRange | null
+  effectiveGridColumns?: GanttColumn[]
+  selectGridCells?: (range: GridCellRange | null) => void
   moveGridCellSelection?: (
     dRow: number,
     dCol: number,
@@ -26,9 +32,16 @@ export interface KeyboardControllerHost extends ReactiveControllerHost, HTMLElem
   startCellEdit?: (rowId: string, columnId: string) => boolean
   copySelectedCellsToTsv?: () => string
   pasteTsvToCells?: (tsv: string) => number
+  applyRowsChangeWithCommand?: (
+    previousRows: GanttRow[],
+    newRows: GanttRow[],
+    commandInfo: { type: GanttCommandType; description: string },
+  ) => void
   undo(): Promise<boolean>
   redo(): Promise<boolean>
   resetZoom(): void
+  zoomIn?(step?: number): void
+  zoomOut?(step?: number): void
   clearSelection(): void
   scrollToTask(taskId: string): void
   triggerDependencyDelete(sourceTaskId: string, targetTaskId: string, e?: Event): void
@@ -82,11 +95,21 @@ export class KeyboardController implements ReactiveController {
       }
     }
 
-    // ズームキーボードショートカット (Cmd/Ctrl + 0 でリセット)
+    // ズームキーボードショートカット (Cmd/Ctrl + 0 / + / -)
     if (this.host.option?.zoom?.enabled !== false && this.host.option?.zoom?.shortcuts !== false) {
       const isCmdOrCtrl = e.metaKey || e.ctrlKey
       if (isCmdOrCtrl && (e.key === '0' || e.key === 'Numpad0')) {
         this.host.resetZoom()
+        e.preventDefault()
+        return
+      }
+      if (isCmdOrCtrl && (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd')) {
+        this.host.zoomIn?.()
+        e.preventDefault()
+        return
+      }
+      if (isCmdOrCtrl && (e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract')) {
+        this.host.zoomOut?.()
         e.preventDefault()
         return
       }
@@ -123,7 +146,9 @@ export class KeyboardController implements ReactiveController {
           e.preventDefault()
           break
         }
-        if (e.shiftKey && !this.host.option.readOnly) {
+        if (e.altKey && e.shiftKey && !this.host.option.readOnly) {
+          this.resizeSelectedTasksByKeyboard(1)
+        } else if (e.shiftKey && !this.host.option.readOnly) {
           this.moveSelectedTasksByKeyboard(1)
         } else {
           this.moveFocusHorizontal(1)
@@ -136,7 +161,9 @@ export class KeyboardController implements ReactiveController {
           e.preventDefault()
           break
         }
-        if (e.shiftKey && !this.host.option.readOnly) {
+        if (e.altKey && e.shiftKey && !this.host.option.readOnly) {
+          this.resizeSelectedTasksByKeyboard(-1)
+        } else if (e.shiftKey && !this.host.option.readOnly) {
           this.moveSelectedTasksByKeyboard(-1)
         } else {
           this.moveFocusHorizontal(-1)
@@ -236,13 +263,33 @@ export class KeyboardController implements ReactiveController {
         break
 
       case 'Home':
+        if (this.host.selectedCellRange && this.jumpGridCellToEdge('start', e.shiftKey)) {
+          e.preventDefault()
+          break
+        }
         this.focusFirstOrLastTaskInRow('first')
         e.preventDefault()
         break
 
       case 'End':
+        if (this.host.selectedCellRange && this.jumpGridCellToEdge('end', e.shiftKey)) {
+          e.preventDefault()
+          break
+        }
         this.focusFirstOrLastTaskInRow('last')
         e.preventDefault()
+        break
+
+      case 'PageUp':
+        if (this.host.selectedCellRange && this.host.moveGridCellSelection?.(-10, 0, e.shiftKey)) {
+          e.preventDefault()
+        }
+        break
+
+      case 'PageDown':
+        if (this.host.selectedCellRange && this.host.moveGridCellSelection?.(10, 0, e.shiftKey)) {
+          e.preventDefault()
+        }
         break
     }
   }
@@ -499,14 +546,153 @@ export class KeyboardController implements ReactiveController {
       }
     }
 
-    this.host.rows = newRows
-    this.host.requestUpdate()
-    this.host.dispatchEvent(
-      new CustomEvent('rows-change', {
-        detail: this.host.rows,
-        bubbles: true,
-        composed: true,
-      }),
-    )
+    const previousRows = this.host.rows
+    const historyLocale = getHistoryLocale(this.host.option.locale)
+    const description =
+      this.host.selectedTasks.size > 1
+        ? historyLocale.taskMoveMultiple(this.host.selectedTasks.size)
+        : historyLocale.taskMove
+
+    if (typeof this.host.applyRowsChangeWithCommand === 'function') {
+      this.host.applyRowsChangeWithCommand(previousRows, newRows, {
+        type: 'task-move',
+        description,
+      })
+    } else {
+      this.host.rows = newRows
+      this.host.requestUpdate()
+      this.host.dispatchEvent(
+        new CustomEvent('rows-change', {
+          detail: this.host.rows,
+          bubbles: true,
+          composed: true,
+        }),
+      )
+    }
+  }
+
+  /**
+   * Alt+Shift+矢印キーで選択中タスクの終了日時をリサイズする（Undo/Redo 記録・制約・自動スケジュール対応）
+   */
+  public resizeSelectedTasksByKeyboard(direction: 1 | -1): void {
+    if (this.host.selectedTasks.size === 0) return
+
+    const stepMinutes = this.host.option.keyboard?.moveStep ?? this.host.option.snapDuration ?? 1440
+    const deltaMs = stepMinutes * 60 * 1000 * direction
+    const minDurationMs = Math.max(60 * 1000, stepMinutes * 60 * 1000)
+    const clampEnabled =
+      this.host.option.constraint?.enabled !== false &&
+      this.host.option.constraint?.clampOnDrop !== false
+    const isMonthly = Boolean(this.host.option.calendar?.pxPerMonth)
+    const previousRows = this.host.rows
+    const resizedDatesMap = new Map<string, { start: Date; end: Date }>()
+    let hasActualChange = false
+
+    let newRows = previousRows.map((row) => {
+      const hasSelectedTask = row.tasks.some((t) => this.host.selectedTasks.has(t.id))
+      if (!hasSelectedTask) return row
+
+      return {
+        ...row,
+        tasks: row.tasks.map((t) => {
+          if (!this.host.selectedTasks.has(t.id)) return t
+          if (t.type === 'summary' || isMilestoneTask(t)) return t
+          const movable = t.movable ?? 'both'
+          const canResize =
+            t.resizable !== undefined ? t.resizable : !(movable === 'y' || movable === 'none')
+          if (!canResize) return t
+
+          const proposedEndMs = Math.max(t.start.getTime() + minDurationMs, t.end.getTime() + deltaMs)
+          const proposedEnd = new Date(proposedEndMs)
+          const clamped = clampEnabled
+            ? clampResizedTaskDates(t, new Date(t.start), proposedEnd, {
+                isMonthly,
+                snapMinutes: stepMinutes,
+              })
+            : { start: new Date(t.start), end: proposedEnd, clamped: false }
+          resizedDatesMap.set(t.id, { start: clamped.start, end: clamped.end })
+          if (clamped.end.getTime() !== t.end.getTime()) {
+            hasActualChange = true
+          }
+          return {
+            ...t,
+            start: clamped.start,
+            end: clamped.end,
+          }
+        }),
+      }
+    })
+
+    if (!hasActualChange) return
+
+    if (this.host.option.dependency?.autoSchedule) {
+      const scheduleResult = propagateAutoSchedule(newRows, this.host.selectedTasks, {
+        mode: this.host.option.dependency.scheduleMode,
+        respectMovable: this.host.option.dependency.respectMovable,
+        calendarMode: this.host.option.calendar?.calendarMode,
+        isHoliday: this.host.option.calendar?.isHoliday,
+        nonWorkingDays: this.host.option.calendar?.nonWorkingDays,
+      })
+      if (scheduleResult.hasChanges) {
+        newRows = scheduleResult.rows
+      }
+    }
+
+    for (const row of previousRows) {
+      for (const task of row.tasks) {
+        const resized = resizedDatesMap.get(task.id)
+        if (!resized) continue
+        this.host.dispatchEvent(
+          new CustomEvent('task-update', {
+            detail: {
+              id: task.id,
+              name: task.name,
+              start: resized.start,
+              end: resized.end,
+              dy: 0,
+              isDragging: false,
+              mode: 'move' as GanttTaskMoveMode,
+              targetRowId: row.id,
+            },
+            bubbles: true,
+            composed: true,
+          }),
+        )
+      }
+    }
+
+    const historyLocale = getHistoryLocale(this.host.option.locale)
+    if (typeof this.host.applyRowsChangeWithCommand === 'function') {
+      this.host.applyRowsChangeWithCommand(previousRows, newRows, {
+        type: 'task-resize',
+        description: historyLocale.taskResize,
+      })
+    } else {
+      this.host.rows = newRows
+      this.host.requestUpdate()
+      this.host.dispatchEvent(
+        new CustomEvent('rows-change', {
+          detail: this.host.rows,
+          bubbles: true,
+          composed: true,
+        }),
+      )
+    }
+  }
+
+  /**
+   * グリッドセル選択を現在行の先頭列 / 末尾列へジャンプさせる (Home / End)
+   */
+  private jumpGridCellToEdge(edge: 'start' | 'end', extendRange: boolean): boolean {
+    const range = this.host.selectedCellRange
+    const columns = this.host.effectiveGridColumns?.filter((c) => c.visible !== false)
+    if (!range || !columns || columns.length === 0 || !this.host.selectGridCells) {
+      return false
+    }
+    const targetColId = edge === 'start' ? columns[0].id : columns[columns.length - 1].id
+    const nextEnd = { rowId: range.end.rowId, columnId: targetColId }
+    const nextStart = extendRange ? range.start : nextEnd
+    this.host.selectGridCells({ start: nextStart, end: nextEnd })
+    return true
   }
 }

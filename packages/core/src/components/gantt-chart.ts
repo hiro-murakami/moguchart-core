@@ -39,8 +39,12 @@ import type {
   GanttChartOptionProgressLine,
   ProgressLineReport,
   ProgressLinePointClickEventDetail,
+  GanttChartEventMap,
+  ScrollToDateOptions,
+  ScrollToRowOptions,
+  ExpandToRowOptions,
 } from '../core/types.js'
-import { jaLocale } from '../core/i18n.js'
+import { getHistoryLocale, jaLocale } from '../core/i18n.js'
 import type { GanttFilterConfig, GanttFilterResult } from '../core/filter.js'
 import { HistoryManager, type GanttCommand, type GanttCommandType } from '../core/history.js'
 import {
@@ -97,6 +101,7 @@ import {
   RowReorderController,
   TreeController,
   GridController,
+  ViewportController,
   type DraggingTaskState,
   type DragOverlayInfo,
   type DragPreviewState,
@@ -111,6 +116,54 @@ import {
 
 @customElement('gantt-chart')
 export class GanttChartElement extends LitElement {
+  /** 型安全なカスタムイベント購読オーバーロード */
+  public override addEventListener<K extends keyof GanttChartEventMap>(
+    type: K,
+    listener: (this: GanttChartElement, ev: GanttChartEventMap[K]) => any,
+    options?: boolean | AddEventListenerOptions,
+  ): void
+  public override addEventListener<K extends keyof HTMLElementEventMap>(
+    type: K,
+    listener: (this: GanttChartElement, ev: HTMLElementEventMap[K]) => any,
+    options?: boolean | AddEventListenerOptions,
+  ): void
+  public override addEventListener(
+    type: string,
+    listener: EventListenerOrEventListenerObject,
+    options?: boolean | AddEventListenerOptions,
+  ): void
+  public override addEventListener(
+    type: string,
+    listener: EventListenerOrEventListenerObject,
+    options?: boolean | AddEventListenerOptions,
+  ): void {
+    super.addEventListener(type, listener, options)
+  }
+
+  /** 型安全なカスタムイベント解除オーバーロード */
+  public override removeEventListener<K extends keyof GanttChartEventMap>(
+    type: K,
+    listener: (this: GanttChartElement, ev: GanttChartEventMap[K]) => any,
+    options?: boolean | EventListenerOptions,
+  ): void
+  public override removeEventListener<K extends keyof HTMLElementEventMap>(
+    type: K,
+    listener: (this: GanttChartElement, ev: HTMLElementEventMap[K]) => any,
+    options?: boolean | EventListenerOptions,
+  ): void
+  public override removeEventListener(
+    type: string,
+    listener: EventListenerOrEventListenerObject,
+    options?: boolean | EventListenerOptions,
+  ): void
+  public override removeEventListener(
+    type: string,
+    listener: EventListenerOrEventListenerObject,
+    options?: boolean | EventListenerOptions,
+  ): void {
+    super.removeEventListener(type, listener, options)
+  }
+
   @property({ type: Array }) rows: GanttRow[] = []
   @property({ type: Object }) option!: GanttChartOption
   @property({ type: String, reflect: true })
@@ -156,7 +209,7 @@ export class GanttChartElement extends LitElement {
       this._tooltipController.tooltip = val
     }
   }
-  @state() private currentTime = new Date()
+  @state() public currentTime = new Date()
   @state() public currentRowHeaderWidth = DEFAULT_ROW_HEADER_WIDTH
   public get isResizingHeader(): boolean {
     return this._gridController?.isResizingHeader ?? false
@@ -352,6 +405,7 @@ export class GanttChartElement extends LitElement {
   private _rowReorderController = new RowReorderController(this)
   private _treeController = new TreeController(this)
   private _gridController = new GridController(this)
+  private _viewportController = new ViewportController(this)
   private _dragDropControllerInstance: DragDropController | null = null
   public get _dragDropController(): DragDropController {
     if (!this._dragDropControllerInstance) {
@@ -374,7 +428,7 @@ export class GanttChartElement extends LitElement {
       )
     },
   })
-  @state() private isExporting = false
+  @state() public isExporting = false
 
   // --- GridController Delegation Properties ---
   public get currentGridColumns(): GanttColumn[] | null {
@@ -876,6 +930,13 @@ export class GanttChartElement extends LitElement {
     this._tooltipController.clearTooltip()
   }
 
+  /**
+   * 表示中または遅延待機中のツールチップを即時非表示にします。
+   */
+  public hideTooltip(): void {
+    this._tooltipController.hideTooltip()
+  }
+
   public get displayRows(): GanttRow[] {
     return this._treeController.getDisplayRows()
   }
@@ -1319,28 +1380,24 @@ export class GanttChartElement extends LitElement {
     return { startIndex, endIndex }
   }
 
-  private emitViewportChange(): void {
+  public getVisibleRowIndexRange(
+    rowLayouts: Array<{ top: number; height: number }>,
+    scrollTop: number,
+  ): { startIndex: number; endIndex: number } {
+    return this.computeVisibleRowIndices(rowLayouts, scrollTop)
+  }
+
+  public emitViewportChange(): void {
     if (!this._pluginManager.hasViewportChangeHooks()) return
-    const { layouts } = this.calculateLayout()
-    const { startIndex, endIndex } = this.computeVisibleRowIndices(layouts, this.currentScrollTop)
-    const timelineViewportW = Math.max(0, this.viewportWidth - this.currentRowHeaderWidth)
-    const viewportState: GanttViewportState = {
-      scrollLeft: this.currentScrollLeft,
-      scrollTop: this.currentScrollTop,
-      viewportWidth: this.viewportWidth,
-      viewportHeight: this.viewportHeight,
-      rowHeaderWidth: this.currentRowHeaderWidth,
-      calendarHeight: this.calendarHeight,
-      visibleStartX: Math.max(0, this.currentScrollLeft),
-      visibleEndX: Math.max(0, this.currentScrollLeft + timelineViewportW),
-      visibleRowStartIndex: startIndex,
-      visibleRowEndIndex: Math.max(0, endIndex),
-      pxPerDay: this.effectivePxPerDay,
-      pxPerMonth: this.effectivePxPerMonth,
-      zoomPercent: this.getZoomPercent(),
-      zoomScale: this.getZoomScale(),
-    }
+    const viewportState = this.getViewportState()
     this._pluginManager.executeViewportChange(viewportState)
+  }
+
+  /**
+   * 現在のビューポート状態（スクロール位置・可視範囲・ズーム状態）を取得します。
+   */
+  public getViewportState(): GanttViewportState {
+    return this._viewportController.getViewportState()
   }
 
   private handleInternalZoomChange = (): void => {
@@ -1707,9 +1764,10 @@ export class GanttChartElement extends LitElement {
 
     if (!taskFound) return
 
+    const historyLocale = getHistoryLocale(this.option?.locale)
     this.applyRowsChangeWithCommand(previousRows, newRows, {
       type: 'task-progress',
-      description: `進捗率の変更 (${progress}%)`,
+      description: historyLocale.taskProgress(progress),
     })
   }
 
@@ -1738,18 +1796,33 @@ export class GanttChartElement extends LitElement {
 
     if (!taskFound) return
 
+    const historyLocale = getHistoryLocale(this.option?.locale)
     this.applyRowsChangeWithCommand(previousRows, newRows, {
       type: 'task-deadline',
-      description: '期限の変更',
+      description: historyLocale.taskDeadline,
     })
   }
 
-  private handleBarMouseEnter(e: CustomEvent<BarHoverEventDetail>) {
+  private handleBarMouseEnter(e: CustomEvent<BarHoverEventDetail & { clientX?: number }>) {
     this._tooltipController.handleBarMouseEnter(e.detail)
+  }
+
+  private handleBarMouseMove(e: CustomEvent<{ task: GanttTask; clientX: number }>) {
+    this._tooltipController.handleBarMouseMove(e.detail)
   }
 
   private handleBarMouseLeave() {
     this._tooltipController.handleBarMouseLeave()
+  }
+
+  private handleHolidayMouseEnter(
+    e: CustomEvent<{ name: string; date: Date; x: number; y: number; bottom: number }>,
+  ) {
+    this._tooltipController.handleHolidayMouseEnter(e.detail)
+  }
+
+  private handleHolidayMouseLeave() {
+    this._tooltipController.handleHolidayMouseLeave()
   }
 
 
@@ -2501,9 +2574,10 @@ export class GanttChartElement extends LitElement {
     if (!scheduleResult.hasChanges) {
       return []
     }
+    const historyLocale = getHistoryLocale(this.option?.locale)
     this.applyRowsChangeWithCommand(previousRows, scheduleResult.rows, {
       type: 'custom',
-      description: '自動スケジューリング',
+      description: historyLocale.autoSchedule,
     })
     return scheduleResult.updatedTaskIds
   }
@@ -2547,99 +2621,49 @@ export class GanttChartElement extends LitElement {
    * スクロール位置を左上（0, 0）にリセットします。
    */
   public resetScroll(): void {
-    const container = this._scrollContainer ?? (this.shadowRoot?.querySelector('.scroll-container') as HTMLElement | null)
-    if (container) {
-      container.scrollLeft = 0
-      container.scrollTop = 0
-    }
-    this.currentScrollLeft = 0
-    this.currentScrollTop = 0
-    this.virtualScrollTop = 0
-    this.syncHorizontalVirtualRange(0)
-    this.requestUpdate()
-    this.emitViewportChange()
+    this._viewportController.resetScroll()
   }
 
   /**
    * 指定したスクロール位置に移動します。
    */
   public scrollToPosition(options: { left?: number; top?: number; behavior?: ScrollBehavior }): void {
-    const container = this._scrollContainer ?? (this.shadowRoot?.querySelector('.scroll-container') as HTMLElement | null)
-    if (container) {
-      if (typeof container.scrollTo === 'function') {
-        container.scrollTo({
-          left: options.left,
-          top: options.top,
-          behavior: options.behavior ?? 'auto',
-        })
-      } else {
-        if (options.left !== undefined) container.scrollLeft = options.left
-        if (options.top !== undefined) container.scrollTop = options.top
-      }
-      if (options.left !== undefined) {
-        this.currentScrollLeft = options.left
-        this.syncHorizontalVirtualRange(options.left)
-      }
-      if (options.top !== undefined) {
-        this.currentScrollTop = options.top
-        this.virtualScrollTop = options.top
-      }
-      this.requestUpdate()
-      this.emitViewportChange()
-    }
+    this._viewportController.scrollToPosition(options)
+  }
+
+  /**
+   * 指定した日時がタイムライン可視領域内に収まるよう水平スクロールします。
+   */
+  public scrollToDate(date: Date, options?: ScrollToDateOptions): void {
+    this._viewportController.scrollToDate(date, options)
+  }
+
+  /**
+   * 現在日時（chart.currentTime または現在時刻）へ水平スクロールします。
+   */
+  public scrollToToday(options?: ScrollToDateOptions): void {
+    this._viewportController.scrollToToday(options)
+  }
+
+  /**
+   * 指定した行IDが可視領域内に収まるよう垂直スクロールします。
+   */
+  public scrollToRow(rowId: string, options?: ScrollToRowOptions): boolean {
+    return this._viewportController.scrollToRow(rowId, options)
+  }
+
+  /**
+   * 指定した行の折りたたまれた祖先行をすべて展開し、必要に応じて対象行へスクロールします。
+   */
+  public expandToRow(rowId: string, options?: ExpandToRowOptions): boolean {
+    return this._viewportController.expandToRow(rowId, options)
   }
 
   /**
    * 指定タスクが表示範囲外の場合にスクロールして表示する
    */
   public scrollToTask(taskId: string): void {
-    const { taskCoords } = this.calculateLayout()
-    const coords = taskCoords.get(taskId)
-    if (!coords) return
-
-    const container =
-      this._scrollContainer ?? (this.shadowRoot?.querySelector('.scroll-container') as HTMLElement | null)
-    if (!container) return
-
-    const labelWidth = this.currentRowHeaderWidth
-
-    // 縦スクロール: カレンダーヘッダー分を考慮
-    const taskTopInContent = coords.y + this.calendarHeight
-    const taskBottomInContent = taskTopInContent + coords.height
-    const visibleTop = container.scrollTop
-    const visibleBottom = container.scrollTop + container.clientHeight
-
-    let targetTop: number | undefined
-    let targetLeft: number | undefined
-
-    if (taskTopInContent < visibleTop || taskBottomInContent > visibleBottom) {
-      targetTop = Math.max(0, taskTopInContent - container.clientHeight / 2 + coords.height / 2)
-    }
-
-    // 横スクロール: 行ヘッダー幅を考慮
-    const taskLeftInContent = coords.x
-    const taskRightInContent = coords.x + coords.width
-    const visibleLeft = container.scrollLeft + labelWidth
-    const visibleRight = container.scrollLeft + container.clientWidth
-
-    if (taskLeftInContent < visibleLeft || taskRightInContent > visibleRight) {
-      targetLeft = Math.max(0, taskLeftInContent - labelWidth - 40)
-    }
-
-    if (targetTop !== undefined || targetLeft !== undefined) {
-      const nextTop = targetTop !== undefined ? targetTop : container.scrollTop
-      const nextLeft = targetLeft !== undefined ? targetLeft : container.scrollLeft
-      if (typeof container.scrollTo === 'function') {
-        container.scrollTo({
-          top: nextTop,
-          left: nextLeft,
-          behavior: 'smooth',
-        })
-      } else {
-        container.scrollTop = nextTop
-        container.scrollLeft = nextLeft
-      }
-    }
+    this._viewportController.scrollToTask(taskId)
   }
 
   /**
@@ -2744,6 +2768,7 @@ export class GanttChartElement extends LitElement {
     return html`
       <div
         class="grid-footer-row"
+        part="grid-footer"
         style="
           height: ${footerHeight}px;
           background: ${colors.calendarBg};
@@ -3188,12 +3213,16 @@ export class GanttChartElement extends LitElement {
       ${this.isExporting ? html`<style>:host { overflow: visible !important; height: ${this.calendarHeight + totalHeight + footerHeight + 2}px !important; width: max-content !important; min-width: auto !important; border-radius: 0 !important; border: none !important; } * { box-shadow: none !important; }</style>` : ''}
       <div
         class="scroll-container"
-        style="overflow-x: ${this.isExporting ? 'visible' : 'auto'}; overflow-y: ${this.isExporting ? 'visible' : (needsVerticalScroll ? 'auto' : 'hidden')}; height: ${this.isExporting ? 'auto' : '100%'}; width: ${this.isExporting ? 'max-content' : '100%'}; min-width: auto;"
+        part="scroll-container"
+        style="--moguchart-row-header-width: ${labelWidth}px; overflow-x: ${this.isExporting ? 'visible' : 'auto'}; overflow-y: ${this.isExporting ? 'visible' : (needsVerticalScroll ? 'auto' : 'hidden')}; height: ${this.isExporting ? 'auto' : '100%'}; width: ${this.isExporting ? 'max-content' : '100%'}; min-width: auto;"
         @scroll="${this.handleScroll}"
         @pointerdown="${this.handleContainerPointerDown}"
         @dblclick="${this.handleContainerDblClick}"
         @bar-mouseenter="${this.handleBarMouseEnter}"
+        @bar-mousemove="${this.handleBarMouseMove}"
         @bar-mouseleave="${this.handleBarMouseLeave}"
+        @holiday-mouseenter="${this.handleHolidayMouseEnter}"
+        @holiday-mouseleave="${this.handleHolidayMouseLeave}"
         @dragover="${this.handleContainerDragOver}"
         @dragleave="${this.handleContainerDragLeave}"
         @drop="${this.handleContainerDrop}"
@@ -3227,6 +3256,7 @@ export class GanttChartElement extends LitElement {
             `
         : ''}
         <gantt-calendar
+          exportparts="calendar, calendar-header, calendar-cell"
           id="calendar"
           .option="${currentOption}"
           .theme="${this.theme}"
@@ -3303,6 +3333,7 @@ export class GanttChartElement extends LitElement {
           return html`
             <div
               class="time-range-band ${isHovered ? 'time-range-hovered' : ''}"
+              part="time-range"
               data-time-range-id="${range.id}"
               style="
                 top: ${this.calendarHeight}px;
@@ -3434,6 +3465,7 @@ export class GanttChartElement extends LitElement {
           return html`
             <div
               class="milestone-line ${this.hoveredMilestoneId === ms.id ? 'milestone-hovered' : ''}"
+              part="milestone"
               style="
                 top: ${this.calendarHeight}px;
                 left: ${this.getDateX(ms.start) + labelWidth}px;
@@ -3555,6 +3587,7 @@ export class GanttChartElement extends LitElement {
             const rowLaneResult = rowLayouts[originalIndex]?.laneResult ?? null
             return html`
               <gantt-row
+                exportparts="row, row-header, grid-cell, bar, bar-label, progress-bar, baseline-bar, float-bar, deadline-marker, milestone, marker"
                 .row="${row}"
                 .rowIndex="${originalIndex + 1}"
                 .option="${currentOption}"
@@ -3629,19 +3662,23 @@ export class GanttChartElement extends LitElement {
           : ''}
       </div>
 
-      ${this.option.showDragInfoOverlay !== false ? html` <div class="drag-info-overlay"></div> ` : ''}
+      ${this.option.showDragInfoOverlay !== false ? html` <div class="drag-info-overlay" part="drag-overlay"></div> ` : ''}
       ${!this.isExporting ? this.renderDependencyEditPopover() : ''}
       ${this.tooltip
         ? html`
             <div
-              class="tooltip ${this.tooltip.visible ? 'visible' : ''} ${this.tooltip.below ? 'below' : ''}"
+              class="tooltip ${this.tooltip.visible ? 'visible' : ''} ${this.tooltip.below ? 'below' : ''} ${this.tooltip.interactive ? 'interactive' : ''}"
+              part="tooltip"
               style="top: ${this.tooltip.below ? this.tooltip.barBottom : this.tooltip.y}px; left: ${this.tooltip.x}px;"
+              @mouseenter="${this._tooltipController.handleTooltipMouseEnter}"
+              @mouseleave="${this._tooltipController.handleTooltipMouseLeave}"
             />
           `
         : ''}
       ${!this.isExporting && this.option.minimap?.enabled === true
         ? html`
             <gantt-minimap
+              exportparts="minimap"
               .rows="${displayRows}"
               .option="${currentOption}"
               .theme="${this.theme}"

@@ -1400,7 +1400,7 @@ export class GanttMinimapElement extends LitElement {
     const vpHeight = Math.min(this.minimapHeight - vpTop, Math.max(8, this.viewportHeight * scaleY))
 
     return html`
-      <div class="minimap-container ${this.isResizing ? 'resizing' : ''}" style="${dynamicStyle}; width: ${this.minimapWidth}px;">
+      <div class="minimap-container ${this.isResizing ? 'resizing' : ''}" part="minimap" style="${dynamicStyle}; width: ${this.minimapWidth}px;">
         ${this.isResizable
           ? html`
               <div

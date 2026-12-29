@@ -1,4 +1,12 @@
-import type { GanttChartElement, GanttHolidayChecker, GanttRow } from '@mogura/moguchart-core'
+import {
+  computeVisibleTreeRows,
+  evaluateRowFilter,
+  resolveHolidayMeta,
+  type GanttChartElement,
+  type GanttChartTimeRange,
+  type GanttHolidayChecker,
+  type GanttRow,
+} from '@mogura/moguchart-core'
 import type { ExcelLocale, ExcelTimelineScale, ExportExcelOptions } from './types.js'
 import { resolveExcelLocale, jaLocale, enLocale } from './i18n.js'
 
@@ -30,7 +38,10 @@ export interface TimelineItem {
   subLabel: string // ヘッダー行2 (日/曜日、月名、週名、時刻など)
   scale?: ExcelTimelineScale
   isWeekend?: boolean
+  isNonWorkingDay?: boolean
   isHoliday?: boolean
+  holidayColor?: string
+  timeRangeColor?: string
   isToday?: boolean
   width?: number
 }
@@ -248,16 +259,71 @@ export function getTimelineCellBgColor(
   const dayOfWeek = item.startDate.getDay()
 
   // 1. 祝祭日または日曜日（dayOfWeek === 0）は同じ赤/ピンク背景
-  if (item.isHoliday || dayOfWeek === 0) {
+  // 1. 祝祭日（カスタム色優先）または日曜日（dayOfWeek === 0）
+  if (item.isHoliday) {
+    return item.holidayColor ? hexToArgb(item.holidayColor, holidayArgb) : holidayArgb
+  }
+  if (dayOfWeek === 0) {
     return holidayArgb
   }
 
-  // 2. 土曜日（dayOfWeek === 6）
-  if (dayOfWeek === 6 || item.isWeekend) {
-    return 'FFEFF6FF' // 土曜日は淡いブルー
+  // 2. 土曜日（dayOfWeek === 6）またはカスタム非営業曜日
+  if (dayOfWeek === 6 || item.isWeekend || item.isNonWorkingDay) {
+    return 'FFEFF6FF' // 淡いブルー
+  }
+
+  // 3. 期間ハイライト（Time Ranges）
+  if (item.timeRangeColor) {
+    return item.timeRangeColor
   }
 
   return null
+}
+
+/**
+ * 画面上のフィルタおよび WBS 折りたたみ状態をオプションに応じて行配列へ反映する
+ */
+export function resolveExportRows(
+  chart: GanttChartElement,
+  rows: GanttRow[],
+  options?: Pick<ExportExcelOptions, 'respectFilter' | 'respectCollapsed'>
+): GanttRow[] {
+  let result = rows
+
+  if (options?.respectFilter) {
+    const activeFilter =
+      (typeof (chart as any).getFilter === 'function' ? (chart as any).getFilter() : null) ??
+      chart.option?.filter ??
+      null
+    if (activeFilter) {
+      const evalResult = evaluateRowFilter(result, activeFilter, {
+        columns: chart.option?.grid?.columns,
+        now: (chart as any).currentTime ?? new Date(),
+      })
+      if (evalResult.active) {
+        result = result.filter((r) => evalResult.visibleRowIds.has(r.id))
+      }
+    }
+  }
+
+  if (options?.respectCollapsed) {
+    const collapsedSet = new Set<string>()
+    const internalCollapsed = (chart as any)._collapsedRowIds as Set<string> | undefined
+    if (internalCollapsed) {
+      for (const id of internalCollapsed) collapsedSet.add(id)
+    }
+    for (const r of result) {
+      if (r.collapsed) collapsedSet.add(r.id)
+    }
+    if (collapsedSet.size > 0) {
+      const rowsWithCollapsed = result.map((r) =>
+        collapsedSet.has(r.id) ? { ...r, collapsed: true } : r,
+      )
+      result = computeVisibleTreeRows(rowsWithCollapsed, chart.option?.showHiddenRows === true)
+    }
+  }
+
+  return result
 }
 
 /**
@@ -505,7 +571,9 @@ export function generateTimelineList(
   columnWidth?: number,
   columnsPerUnit = 1,
   isHoliday?: GanttHolidayChecker,
-  locale: ExcelLocale = 'ja'
+  locale: ExcelLocale = 'ja',
+  nonWorkingDays?: number[],
+  timeRanges?: GanttChartTimeRange[]
 ): TimelineItem[] {
   if (
     !(startDate instanceof Date) ||
@@ -683,6 +751,24 @@ export function generateTimelineList(
     return items
   }
 
+  const nonWorkingDaySet = Array.isArray(nonWorkingDays)
+    ? new Set(nonWorkingDays)
+    : new Set([0, 6])
+
+  const resolveTimeRangeArgb = (slotStartMs: number, slotEndMs: number): string | undefined => {
+    if (!Array.isArray(timeRanges) || timeRanges.length === 0) return undefined
+    for (const tr of timeRanges) {
+      if (!tr || !tr.start || !tr.end) continue
+      const trStart = new Date(tr.start).getTime()
+      const trEnd = new Date(tr.end).getTime()
+      if (Number.isNaN(trStart) || Number.isNaN(trEnd) || trEnd <= trStart) continue
+      if (slotStartMs < trEnd && slotEndMs >= trStart) {
+        return hexToArgb(tr.color, 'FFDBEAFE')
+      }
+    }
+    return undefined
+  }
+
   // デフォルト: 'day'
   const cur = new Date(startDate)
   cur.setHours(0, 0, 0, 0)
@@ -692,9 +778,12 @@ export function generateTimelineList(
   while (cur.getTime() <= endTime) {
     const dayOfWeek = cur.getDay()
     const isWeekend = dayOfWeek === 0 || dayOfWeek === 6
-    const isHolidayDay = isHoliday ? Boolean(isHoliday(cur)) : false
+    const isNonWorkingDay = nonWorkingDaySet.has(dayOfWeek)
+    const holidayMeta = isHoliday ? resolveHolidayMeta(isHoliday(cur)) : null
+    const isHolidayDay = holidayMeta !== null
+    const holidayColor = holidayMeta?.color
 
-    if (includeWeekends || !isWeekend) {
+    if (includeWeekends || !isNonWorkingDay) {
       const year = cur.getFullYear()
       const month = cur.getMonth() + 1
       const day = cur.getDate()
@@ -712,7 +801,10 @@ export function generateTimelineList(
           subLabel: `${day}\n${dayName}`,
           scale: 'day',
           isWeekend,
+          isNonWorkingDay,
           isHoliday: isHolidayDay,
+          holidayColor,
+          timeRangeColor: resolveTimeRangeArgb(dStart.getTime(), dEnd.getTime()),
           isToday: cur.getTime() === todayTime,
           width: resolvedWidth,
         })
@@ -731,7 +823,10 @@ export function generateTimelineList(
             subLabel: `${String(startHour).padStart(2, '0')}:${String(startMin).padStart(2, '0')}`,
             scale: 'day',
             isWeekend,
+            isNonWorkingDay,
             isHoliday: isHolidayDay,
+            holidayColor,
+            timeRangeColor: resolveTimeRangeArgb(slotStart.getTime(), slotEnd.getTime()),
             isToday: cur.getTime() === todayTime,
             width: resolvedWidth,
           })

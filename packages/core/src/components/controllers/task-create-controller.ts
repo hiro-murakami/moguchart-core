@@ -13,7 +13,7 @@ import type { GanttCommandType } from '../../core/history.js'
 import type { PluginManager } from '../../core/plugin.js'
 import type { DragOverlayInfo, DragPreviewState } from './task-drag-controller.js'
 import { dateToX, xToDate } from '../../core/utils.js'
-import { jaLocale } from '../../core/i18n.js'
+import { getHistoryLocale, jaLocale } from '../../core/i18n.js'
 
 export interface ResolvedTaskCreationConfig {
   enabled: boolean
@@ -604,9 +604,10 @@ export class TaskCreateController implements ReactiveController {
         return updatedRow
       })
 
+      const historyLocale = getHistoryLocale(this.host.option.locale)
       this.host.applyRowsChangeWithCommand(previousRows, nextRows, {
         type: 'task-create',
-        description: locale.taskCreation?.commandDescription ?? 'Create task',
+        description: locale.history?.taskCreate ?? locale.taskCreation?.commandDescription ?? historyLocale.taskCreate,
       })
 
       this.host.selectedTasks = new Set([newTask.id])

@@ -1,5 +1,12 @@
 import ExcelJS from 'exceljs'
-import type { GanttChartElement, GanttTask } from '@mogura/moguchart-core'
+import {
+  computeScheduleFloats,
+  countWorkingDays,
+  type AutoScheduleOptions,
+  type GanttChartElement,
+  type GanttTask,
+  type TaskFloatInfo,
+} from '@mogura/moguchart-core'
 import type {
   ExportExcelOptions,
   ExcelExportColumn,
@@ -19,6 +26,7 @@ import {
   getContrastArgb,
   getTimelineCellBgColor,
   calculateWbsHierarchy,
+  resolveExportRows,
   downloadBlob,
   toExcelDate,
   type FlatRowItem,
@@ -121,7 +129,11 @@ export async function exportGanttToExcel(
   chart: GanttChartElement,
   options: ExportExcelOptions = {}
 ): Promise<Blob> {
-  const rows = chart.rows || []
+  const allRows = chart.rows || []
+  const rows = resolveExportRows(chart, allRows, {
+    respectFilter: options.respectFilter,
+    respectCollapsed: options.respectCollapsed,
+  })
   const filename = options.filename || 'gantt-chart.xlsx'
   const localeDef = resolveExcelLocale(options.locale, chart)
   const defaultSheetName = localeDef.sheets?.gantt || '工程表'
@@ -189,9 +201,11 @@ export async function exportGanttToExcel(
   const flatItems = calculateWbsHierarchy(rows)
   const columnsPerUnit = detectColumnsPerUnit(chart, options, scale)
   const isHoliday = options.isHoliday ?? chart.option?.calendar?.isHoliday
+  const nonWorkingDays = options.nonWorkingDays ?? chart.option?.calendar?.nonWorkingDays
   const holidayArgb = hexToArgb(options.holidayColor, 'FFFEE2E2')
   const { startDate, endDate } = getTimelineRange(rows, options, scale, chart.option?.calendar)
   const columnWidth = detectTimelineColumnWidth(chart, options.timelineColumnWidth, scale, columnsPerUnit)
+  const activeTimeRanges = options.showTimeRanges ? chart.option?.calendar?.timeRanges : undefined
   const timelineList = generateTimelineList(
     startDate,
     endDate,
@@ -200,8 +214,31 @@ export async function exportGanttToExcel(
     columnWidth,
     columnsPerUnit,
     isHoliday,
-    localeDef
+    localeDef,
+    nonWorkingDays,
+    activeTimeRanges
   )
+
+  const workingDayOptions: AutoScheduleOptions = {
+    calendarMode: chart.option?.calendar?.calendarMode,
+    isHoliday,
+    nonWorkingDays,
+  }
+
+  const needsFloat = columns.some((c) => c.key === 'totalFloat' || c.key === 'freeFloat')
+  const floatMap: ReadonlyMap<string, TaskFloatInfo> | null = needsFloat
+    ? (typeof (chart as any).getTaskFloats === 'function'
+        ? (chart as any).getTaskFloats().floats
+        : computeScheduleFloats(allRows, {
+            calendarMode: chart.option?.calendar?.calendarMode,
+            isHoliday,
+            nonWorkingDays,
+            includeIndependentTasks: chart.option?.float?.includeIndependentTasks,
+            respectConstraints: chart.option?.float?.respectConstraints,
+            respectDeadlines: chart.option?.float?.respectDeadlines,
+            projectEndDate: chart.option?.float?.projectEndDate,
+          }).floats)
+    : null
 
   const workbook = new ExcelJS.Workbook()
   workbook.creator = 'Moguchart'
@@ -217,7 +254,10 @@ export async function exportGanttToExcel(
     holidayArgb,
     options,
     scale,
-    resolvedFrozenColumns
+    resolvedFrozenColumns,
+    workingDayOptions,
+    floatMap,
+    localeDef
   )
 
   // ワークブックをバッファに書き出し
@@ -247,7 +287,10 @@ function buildTimelineSheet(
   holidayArgb: string,
   options: ExportExcelOptions,
   scale: ExcelTimelineScale = 'day',
-  frozenColumns?: number
+  frozenColumns?: number,
+  workingDayOptions?: AutoScheduleOptions,
+  floatMap?: ReadonlyMap<string, TaskFloatInfo> | null,
+  localeDef?: ReturnType<typeof resolveExcelLocale>
 ): void {
   const ws = workbook.addWorksheet(sheetName, {
     views: [{ state: 'frozen', xSplit: frozenColumns ?? columns.length, ySplit: 2 }],
@@ -358,7 +401,10 @@ function buildTimelineSheet(
         depth,
         isParent,
         scale,
-        shouldSanitizeFormulas
+        shouldSanitizeFormulas,
+        workingDayOptions,
+        floatMap,
+        localeDef
       )
       applyTimelineEmptyCells(excelRow, columns.length, timelineList, holidayArgb, scale)
       currentRowIndex++
@@ -379,7 +425,10 @@ function buildTimelineSheet(
         depth,
         isParent,
         scale,
-        shouldSanitizeFormulas
+        shouldSanitizeFormulas,
+        workingDayOptions,
+        floatMap,
+        localeDef
       )
 
       // タイムラインのセル塗りつぶし描画
@@ -436,9 +485,26 @@ function renderTableRowCells(
   depth: number,
   isParent: boolean,
   scale: ExcelTimelineScale = 'day',
-  sanitizeFormulas = true
+  sanitizeFormulas = true,
+  workingDayOptions?: AutoScheduleOptions,
+  floatMap?: ReadonlyMap<string, TaskFloatInfo> | null,
+  localeDef?: ReturnType<typeof resolveExcelLocale>
 ): void {
   const { row, wbsNumber } = item
+
+  const formatDateValue = (rawDate: Date | undefined, isExclusiveEnd: boolean, isMilestone = false): Date | '' => {
+    if (!rawDate) return ''
+    const d = new Date(rawDate)
+    if (Number.isNaN(d.getTime())) return ''
+    if (scale === 'month') {
+      const target = isExclusiveEnd && !isMilestone ? new Date(d.getTime() - 1) : d
+      return toExcelDate(new Date(target.getFullYear(), target.getMonth(), 1, 0, 0, 0))
+    }
+    if (scale === 'day' && isExclusiveEnd && !isMilestone && d.getHours() === 0 && d.getMinutes() === 0) {
+      return toExcelDate(new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1))
+    }
+    return toExcelDate(d)
+  }
 
   columns.forEach((col, idx) => {
     const cell = excelRow.getCell(idx + 1)
@@ -529,6 +595,50 @@ function renderTableRowCells(
             value = ''
           }
           break
+        case 'workingDays':
+          if (task?.start && task?.end) {
+            if (task.type === 'milestone') {
+              value = 0
+            } else {
+              value = countWorkingDays(new Date(task.start), new Date(task.end), workingDayOptions)
+            }
+          } else {
+            value = ''
+          }
+          break
+        case 'deadline':
+          value =
+            task && task.type !== 'summary'
+              ? formatDateValue(task.deadline, true, task.type === 'milestone')
+              : ''
+          break
+        case 'baselineStart':
+          value = task?.baseline?.start ? formatDateValue(task.baseline.start, false) : ''
+          break
+        case 'baselineEnd':
+          value = task?.baseline?.end
+            ? formatDateValue(
+                task.baseline.end,
+                Boolean(
+                  task.baseline.start &&
+                    new Date(task.baseline.start).getTime() < new Date(task.baseline.end).getTime(),
+                ),
+              )
+            : ''
+          break
+        case 'totalFloat':
+        case 'freeFloat': {
+          const info = task && floatMap ? floatMap.get(task.id) : undefined
+          if (info) {
+            value =
+              col.key === 'totalFloat'
+                ? (info.totalFloatWorkingDays ?? info.totalFloatDays)
+                : (info.freeFloatWorkingDays ?? info.freeFloatDays)
+          } else {
+            value = ''
+          }
+          break
+        }
         case 'progress':
           if (task && typeof task.progress === 'number') {
             value = task.progress / 100
@@ -600,8 +710,19 @@ function renderTableRowCells(
     cell.value = value
 
     // 書式設定
-    if (col.numFmt && typeof value !== 'string') {
-      cell.numFmt = col.numFmt
+    const resolvedNumFmt =
+      col.numFmt ??
+      (col.key === 'deadline' || col.key === 'baselineStart' || col.key === 'baselineEnd'
+        ? (scale === 'month'
+            ? localeDef?.columns?.dateFormat?.month ?? 'yyyy/mm'
+            : scale === 'hour'
+              ? localeDef?.columns?.dateFormat?.hour ?? 'yyyy/mm/dd hh:mm'
+              : localeDef?.columns?.dateFormat?.day ?? 'yyyy/mm/dd')
+        : col.key === 'workingDays' || col.key === 'totalFloat' || col.key === 'freeFloat'
+          ? (localeDef?.columns?.duration?.dayNumFmt ?? '#,##0"日"')
+          : undefined)
+    if (resolvedNumFmt && typeof value !== 'string') {
+      cell.numFmt = resolvedNumFmt
     }
 
     // 配置
@@ -763,12 +884,17 @@ function applyTimelineSubHeaderStyle(
     textArgb = 'FFB45309'
   } else if (currentScale === 'day') {
     // 日単位の場合のみ、土日・祝日の背景色・文字色分けを行う
-    if (item.isHoliday || item.startDate.getDay() === 0) {
-      bgArgb = holidayArgb // 祝祭日および日曜日は淡い赤/ピンク
+    if (item.isHoliday) {
+      bgArgb = item.holidayColor ? hexToArgb(item.holidayColor, holidayArgb) : holidayArgb
+      textArgb = 'FFDC2626'
+    } else if (item.startDate.getDay() === 0) {
+      bgArgb = holidayArgb // 日曜日は淡い赤/ピンク
       textArgb = 'FFDC2626' // 赤文字
-    } else if (item.isWeekend) {
-      bgArgb = 'FFEFF6FF' // 土曜は淡いブルー
-      textArgb = 'FF2563EB' // 土曜は青文字
+    } else if (item.isWeekend || item.isNonWorkingDay) {
+      bgArgb = 'FFEFF6FF' // 土曜・定休日は淡いブルー
+      textArgb = 'FF2563EB' // 青文字
+    } else if (item.timeRangeColor) {
+      bgArgb = item.timeRangeColor
     }
   }
 

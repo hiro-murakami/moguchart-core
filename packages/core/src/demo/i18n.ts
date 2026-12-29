@@ -36,6 +36,9 @@ export interface DemoTexts {
   resetZoom: string
   resetZoomTitle: string
   tooltipDelay: string
+  cursorTooltip: string
+  stickyBarLabel: string
+  scrollToToday: string
   enableProgress: string
   editableProgress: string
   showProgressLabel: string
@@ -257,6 +260,9 @@ export const jaTexts: DemoTexts = {
   resetZoom: '100%に戻す',
   resetZoomTitle: '表示倍率を100%に戻す (Cmd/Ctrl + 0)',
   tooltipDelay: 'ツールチップ遅延:',
+  cursorTooltip: 'カーソル追従ツールチップ',
+  stickyBarLabel: '長期間バー Sticky ラベル',
+  scrollToToday: '今日へ移動',
   enableProgress: '進捗表示',
   editableProgress: '進捗ドラッグ編集',
   showProgressLabel: '進捗ラベル表示',
@@ -537,6 +543,9 @@ export const enTexts: DemoTexts = {
   resetZoom: 'Reset 100%',
   resetZoomTitle: 'Reset zoom to 100% (Cmd/Ctrl + 0)',
   tooltipDelay: 'Tooltip Delay:',
+  cursorTooltip: 'Cursor-Tracking Tooltip',
+  stickyBarLabel: 'Sticky Bar Labels',
+  scrollToToday: 'Jump to Today',
   enableProgress: 'Show Progress',
   editableProgress: 'Editable Progress',
   showProgressLabel: 'Show Progress Label',

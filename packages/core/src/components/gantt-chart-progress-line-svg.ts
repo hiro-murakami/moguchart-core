@@ -98,6 +98,7 @@ export function renderProgressLineSvg(
   return svg`
     <svg
       class="progress-line-svg"
+      part="progress-line-svg"
       width="${contentWidth}"
       height="${totalHeight}"
       style="

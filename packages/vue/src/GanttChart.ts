@@ -315,7 +315,16 @@ export const GanttChart = defineComponent({
       },
       resetScroll: (...args: Parameters<GanttChartElement['resetScroll']>) => elRef.value?.resetScroll(...args),
       scrollToPosition: (...args: Parameters<GanttChartElement['scrollToPosition']>) => elRef.value?.scrollToPosition(...args),
+      scrollToDate: (...args: Parameters<GanttChartElement['scrollToDate']>) => elRef.value?.scrollToDate(...args),
+      scrollToToday: (...args: Parameters<GanttChartElement['scrollToToday']>) => elRef.value?.scrollToToday(...args),
+      scrollToRow: (...args: Parameters<GanttChartElement['scrollToRow']>) => elRef.value?.scrollToRow(...args) ?? false,
+      expandToRow: (...args: Parameters<GanttChartElement['expandToRow']>) => elRef.value?.expandToRow(...args) ?? false,
       scrollToTask: (...args: Parameters<GanttChartElement['scrollToTask']>) => elRef.value?.scrollToTask(...args),
+      getViewportState: () => elRef.value?.getViewportState(),
+      getDateX: (...args: Parameters<GanttChartElement['getDateX']>) => elRef.value?.getDateX(...args) ?? 0,
+      getScrollContainer: () => elRef.value?.getScrollContainer() ?? null,
+      hideTooltip: () => elRef.value?.hideTooltip(),
+      clearTooltip: () => elRef.value?.clearTooltip(),
       selectTask: (...args: Parameters<GanttChartElement['selectTask']>) => elRef.value?.selectTask(...args),
       selectDependency: (...args: Parameters<GanttChartElement['selectDependency']>) => elRef.value?.selectDependency(...args),
       clearSelection: (...args: Parameters<GanttChartElement['clearSelection']>) => elRef.value?.clearSelection(...args),
@@ -392,7 +401,16 @@ export interface GanttChartPublicApi {
   readonly effectiveSnapDuration: number | undefined
   resetScroll: GanttChartElement['resetScroll']
   scrollToPosition: GanttChartElement['scrollToPosition']
+  scrollToDate: GanttChartElement['scrollToDate']
+  scrollToToday: GanttChartElement['scrollToToday']
+  scrollToRow: GanttChartElement['scrollToRow']
+  expandToRow: GanttChartElement['expandToRow']
   scrollToTask: GanttChartElement['scrollToTask']
+  getViewportState: GanttChartElement['getViewportState']
+  getDateX: GanttChartElement['getDateX']
+  getScrollContainer: GanttChartElement['getScrollContainer']
+  hideTooltip: GanttChartElement['hideTooltip']
+  clearTooltip: GanttChartElement['clearTooltip']
   selectTask: GanttChartElement['selectTask']
   selectDependency: GanttChartElement['selectDependency']
   clearSelection: GanttChartElement['clearSelection']

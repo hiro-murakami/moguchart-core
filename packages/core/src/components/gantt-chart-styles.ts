@@ -64,6 +64,22 @@ export const ganttChartStyles = css`
   .tooltip.visible {
     opacity: 1;
   }
+  .tooltip.interactive {
+    pointer-events: auto;
+  }
+  .tooltip.interactive::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 100%;
+    height: 12px;
+    background: transparent;
+  }
+  .tooltip.interactive.below::before {
+    top: auto;
+    bottom: 100%;
+  }
   .tooltip-row {
     display: block;
   }

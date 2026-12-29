@@ -3455,3 +3455,58 @@ export interface ScheduleFloatResult {
   cyclicTaskIds: Set<string>
 }
 ```
+
+
+---
+
+## v1.12.0 Additions API Reference
+
+### `GanttChartOptionTooltip` (`option.tooltip`)
+
+```typescript
+export interface GanttChartOptionTooltip {
+  enabled?: boolean
+  delay?: number
+  position?: 'bar-center' | 'cursor'
+  interactive?: boolean | ((task: GanttTask) => boolean)
+  hideDelay?: number
+  viewportMargin?: number
+  showHolidayTooltip?: boolean
+}
+```
+
+### Sticky Bar Labels (`option.bar.stickyLabel` / `task.stickyLabel`)
+
+- `option.bar.stickyLabel?: boolean` (default: `false`)
+- `task.stickyLabel?: boolean` (per-task override)
+
+### Navigation, Viewport & Tooltip Control Methods
+
+- `chart.scrollToDate(date: Date, options?: ScrollToDateOptions): void`
+- `chart.scrollToToday(options?: ScrollToDateOptions): void`
+- `chart.scrollToRow(rowId: string, options?: ScrollToRowOptions): boolean`
+- `chart.expandToRow(rowId: string, options?: ExpandToRowOptions): boolean`
+- `chart.getViewportState(): GanttViewportState`
+- `chart.hideTooltip(): void`
+
+### Custom Rendering Context & Grid Editor Extensions
+
+- `customRendering.barContent(task, context?: BarContentRenderContext)`
+- `customRendering.tooltip(task, context?: TooltipRenderContext)`
+- `customRendering.rowHeaderContent(row, context?: RowHeaderRenderContext)`
+- `GanttCellEditorContext.onChange?: (currentValue: any) => void` / `theme?: 'light' | 'dark'`
+- Built-in grid cell editor: `GanttColumn.editor = 'multiselect'`
+
+### Exposed Shadow DOM `::part()` Targets
+
+`scroll-container`, `calendar`, `calendar-header`, `calendar-cell`, `row`, `row-header`, `grid-cell`, `grid-footer`, `bar`, `bar-label`, `progress-bar`, `baseline-bar`, `float-bar`, `deadline-marker`, `milestone`, `marker`, `time-range`, `tooltip`, `drag-overlay`, `minimap`, `dependency-svg`, `progress-line-svg`
+
+### Pure Utils Subpath Export & DST-Safe Date Utilities
+
+- Subpath import: `import { computeScheduleFloats, diffCalendarDays } from '@mogura/moguchart-core/utils'`
+- `diffCalendarDays(start: Date, end: Date): number`
+- `diffExactCalendarDays(start: Date, end: Date): number`
+- `addCalendarDays(date: Date, days: number): Date`
+- Single-source event map: `GanttChartEventMap`, `GANTT_CHART_EVENT_NAMES`
+- Extensible metadata fields: `GanttTask.meta`, `GanttRow.meta`, `GanttMarker.meta`
+- Localized history command dictionary: `MoguchartLocale.history`, `getHistoryLocale(locale)`

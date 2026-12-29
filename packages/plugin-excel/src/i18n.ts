@@ -34,6 +34,12 @@ export interface ExcelLocaleDefinition {
       dayNumFmt?: string
       hourNumFmt?: string
     }
+    workingDays?: string
+    deadline?: string
+    totalFloat?: string
+    freeFloat?: string
+    baselineStart?: string
+    baselineEnd?: string
     progress?: string
     dependencies?: string
     dateFormat?: {
@@ -94,6 +100,12 @@ export const jaLocale: ExcelLocaleDefinition = {
       dayNumFmt: '#,##0"日"',
       hourNumFmt: '#,##0.#"時間"',
     },
+    workingDays: '稼働日',
+    deadline: '期限',
+    totalFloat: '全余裕',
+    freeFloat: '自由余裕',
+    baselineStart: '計画開始',
+    baselineEnd: '計画終了',
     progress: '進捗',
     dependencies: '先行タスク',
     dateFormat: {
@@ -141,6 +153,12 @@ export const enLocale: ExcelLocaleDefinition = {
       dayNumFmt: '#,##0" days"',
       hourNumFmt: '#,##0.#" hrs"',
     },
+    workingDays: 'Working Days',
+    deadline: 'Deadline',
+    totalFloat: 'Total Float',
+    freeFloat: 'Free Float',
+    baselineStart: 'Baseline Start',
+    baselineEnd: 'Baseline End',
     progress: 'Progress',
     dependencies: 'Dependencies',
     dateFormat: {
@@ -188,6 +206,12 @@ export const zhLocale: ExcelLocaleDefinition = {
       dayNumFmt: '#,##0"天"',
       hourNumFmt: '#,##0.#"小时"',
     },
+    workingDays: '工作日',
+    deadline: '截止日期',
+    totalFloat: '总浮动',
+    freeFloat: '自由浮动',
+    baselineStart: '基准开始',
+    baselineEnd: '基准结束',
     progress: '进度',
     dependencies: '前置任务',
     dateFormat: {

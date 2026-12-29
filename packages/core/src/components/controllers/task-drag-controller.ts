@@ -24,7 +24,7 @@ import {
   snapToWorkingStartMs,
   type AutoScheduleOptions,
 } from '../../core/auto-schedule.js'
-import { jaLocale } from '../../core/i18n.js'
+import { getHistoryLocale, jaLocale } from '../../core/i18n.js'
 import { DEFAULT_BAR_MARGIN } from '../../core/constants.js'
 import {
   ConstraintDragGuideManager,
@@ -862,9 +862,10 @@ export class TaskDragController implements ReactiveController {
           this.host.maybeAutoExtendCalendar?.(minDroppedStart, maxDroppedEnd, false)
 
           requestAnimationFrame(() => {
+            const historyLocale = getHistoryLocale(this.host.option.locale)
             this.host.applyRowsChangeWithCommand(previousRows, newRows, {
               type: 'task-move',
-              description: '複数タスクの移動',
+              description: historyLocale.taskMoveMultiple(this.host.selectedTasks.size),
             })
             this.host.pluginManager?.executeAfterTaskUpdate(eventDetail)
           })
@@ -918,9 +919,10 @@ export class TaskDragController implements ReactiveController {
 
           // 月単位モードは重いので rAF で rows 更新を次フレームに遅延させる
           requestAnimationFrame(() => {
+            const historyLocale = getHistoryLocale(this.host.option.locale)
             this.host.applyRowsChangeWithCommand(previousRows, newRows, {
               type: 'task-move',
-              description: '複数タスクの移動',
+              description: historyLocale.taskMoveMultiple(this.host.selectedTasks.size),
             })
             this.host.pluginManager?.executeAfterTaskUpdate(eventDetail)
           })
@@ -951,9 +953,10 @@ export class TaskDragController implements ReactiveController {
           newRows[targetRowIndexInRows] = targetRow
 
           requestAnimationFrame(() => {
+            const historyLocale = getHistoryLocale(this.host.option.locale)
             this.host.applyRowsChangeWithCommand(previousRows, newRows, {
               type: 'custom',
-              description: 'タスクの複製',
+              description: historyLocale.taskCopy,
             })
             this.host.pluginManager?.executeAfterTaskUpdate(eventDetail)
           })
@@ -992,9 +995,10 @@ export class TaskDragController implements ReactiveController {
 
         const isResize = dx === undefined
         requestAnimationFrame(() => {
+          const historyLocale = getHistoryLocale(this.host.option.locale)
           this.host.applyRowsChangeWithCommand(previousRows, newRows, {
             type: isResize ? 'task-resize' : 'task-move',
-            description: isResize ? 'タスク期間の変更' : 'タスクの移動',
+            description: isResize ? historyLocale.taskResize : historyLocale.taskMove,
           })
           this.host.pluginManager?.executeAfterTaskUpdate(eventDetail)
         })

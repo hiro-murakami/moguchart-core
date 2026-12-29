@@ -50,7 +50,7 @@ export interface DragDropControllerHost
 }
 
 /**
- * @deprecated 後方互換性のためのファサードコントローラー。
+ * @deprecated 後方互換性のためのファサードコントローラー（v2.0.0 で削除予定）。
  * 個別には TaskDragController または RowReorderController を使用してください。
  */
 export class DragDropController implements ReactiveController {

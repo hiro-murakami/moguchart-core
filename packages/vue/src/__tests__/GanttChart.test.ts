@@ -3,6 +3,8 @@ import { mount } from '@vue/test-utils'
 import { nextTick, ref } from 'vue'
 import {
   GanttChart,
+  ganttChartEmits,
+  GANTT_CHART_EVENT_NAMES,
   type GanttChartInstance,
   type GanttChartElement,
   type GanttRow,
@@ -293,5 +295,31 @@ describe('GanttChart (Vue 3 Wrapper)', () => {
       })
     )
     expect(wrapper.emitted('progress-line-point-click')).toBeTruthy()
+  })
+
+  it('stays in 1:1 parity with core GANTT_CHART_EVENT_NAMES and exposes v1.12 navigation/tooltip methods', () => {
+    const vueEventNames = Object.keys(ganttChartEmits).sort()
+    const coreEventNames = [...GANTT_CHART_EVENT_NAMES].sort()
+    expect(vueEventNames).toEqual(coreEventNames)
+
+    const wrapper = mount(GanttChart, {
+      props: {
+        rows: sampleRows,
+        option: sampleOption,
+      },
+    })
+    const vm = wrapper.vm as unknown as GanttChartInstance
+    expect(typeof vm.scrollToDate).toBe('function')
+    expect(typeof vm.scrollToToday).toBe('function')
+    expect(typeof vm.scrollToRow).toBe('function')
+    expect(typeof vm.expandToRow).toBe('function')
+    expect(typeof vm.getViewportState).toBe('function')
+    expect(typeof vm.getDateX).toBe('function')
+    expect(typeof vm.getScrollContainer).toBe('function')
+    expect(typeof vm.hideTooltip).toBe('function')
+    expect(typeof vm.clearTooltip).toBe('function')
+
+    const vp = vm.getViewportState()
+    expect(vp.pxPerDay).toBe(40)
   })
 })

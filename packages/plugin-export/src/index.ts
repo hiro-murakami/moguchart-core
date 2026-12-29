@@ -1,5 +1,14 @@
 import type { GanttChartElement, GanttPlugin } from '@mogura/moguchart-core'
-import { exportGanttWithHtml2Canvas, type ExportImageOptions } from './export.js'
+import {
+  exportGanttWithHtml2Canvas,
+  computePdfTileLayout,
+  resolveSafeExportScale,
+  type ExportImageOptions,
+  type ExportPdfPageSize,
+  type ExportPdfOrientation,
+  type PdfTileSlice,
+  type PdfTileLayoutResult,
+} from './export.js'
 
 export interface ExportPluginConfig {
   defaultScale?: number
@@ -123,5 +132,11 @@ export async function exportChart(
   }
 }
 
-export { exportGanttWithHtml2Canvas }
-export type { ExportImageOptions }
+export { exportGanttWithHtml2Canvas, computePdfTileLayout, resolveSafeExportScale }
+export type {
+  ExportImageOptions,
+  ExportPdfPageSize,
+  ExportPdfOrientation,
+  PdfTileSlice,
+  PdfTileLayoutResult,
+}

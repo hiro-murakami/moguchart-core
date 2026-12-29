@@ -18,6 +18,7 @@ import type {
   RowSelectionChangeEventDetail,
 } from '../../core/types.js'
 import type { GanttCommandType } from '../../core/history.js'
+import { getHistoryLocale } from '../../core/i18n.js'
 import type { PluginManager } from '../../core/plugin.js'
 import {
   createDependencyEntry,
@@ -203,9 +204,13 @@ export class DependencyController implements ReactiveController {
           }),
         }))
 
+        const historyLocale = getHistoryLocale(this.host.option.locale)
         this.host.applyRowsChangeWithCommand(previousRows, newRows, {
           type: 'dependency-delete',
-          description: `タスク「${sourceTask?.name || sourceTaskId}」から「${targetTask?.name || targetTaskId}」への接続線を削除`,
+          description: historyLocale.dependencyDelete(
+            sourceTask?.name || sourceTaskId,
+            targetTask?.name || targetTaskId,
+          ),
         })
       }
 
@@ -538,9 +543,13 @@ export class DependencyController implements ReactiveController {
         }
       }
 
+      const historyLocale = getHistoryLocale(this.host.option.locale)
       this.host.applyRowsChangeWithCommand(previousRows, newRows, {
         type: 'dependency-update',
-        description: `タスク「${sourceTask?.name || sourceTaskId}」から「${targetTask?.name || targetTaskId}」への接続線を変更`,
+        description: historyLocale.dependencyUpdate(
+          sourceTask?.name || sourceTaskId,
+          targetTask?.name || targetTaskId,
+        ),
       })
 
       const eventDetail: DependencyUpdateEventDetail = {
@@ -775,9 +784,13 @@ export class DependencyController implements ReactiveController {
               }
             }
 
+            const historyLocale = getHistoryLocale(this.host.option.locale)
             this.host.applyRowsChangeWithCommand(previousRows, newRows, {
               type: 'dependency-create',
-              description: `タスク「${sourceTask?.name || sourceTaskId}」から「${targetTask?.name || targetTaskId}」への接続線を追加`,
+              description: historyLocale.dependencyCreate(
+                sourceTask?.name || sourceTaskId,
+                targetTask?.name || targetTaskId,
+              ),
             })
           }
 

@@ -13,6 +13,7 @@ import {
   resolveGridCellRange,
 } from '../../core/grid.js'
 import type { GanttCommandType } from '../../core/history.js'
+import { getHistoryLocale } from '../../core/i18n.js'
 import type { PluginManager } from '../../core/plugin.js'
 import type {
   BeforeCellEditHookDetail,
@@ -988,9 +989,10 @@ export class GridController implements ReactiveController {
       }
     }
 
+    const historyLocale = getHistoryLocale(this.host.option.locale)
     this.host.applyRowsChangeWithCommand(previousRows, nextRows, {
       type: 'cell-edit',
-      description: `セルの一括貼り付け (${changes.length}件)`,
+      description: historyLocale.cellPaste(changes.length),
     })
 
     if (minDate && maxDate) {
@@ -1140,9 +1142,10 @@ export class GridController implements ReactiveController {
         }
       }
 
+      const historyLocale = getHistoryLocale(this.host.option.locale)
       this.host.applyRowsChangeWithCommand(previousRows, nextRows, {
         type: 'cell-edit',
-        description: `${col.title ?? col.id} の編集`,
+        description: historyLocale.cellEdit(col.title ?? col.id),
       })
 
       const updatedRow = this.host.rows.find((r) => r.id === rowId) ?? clonedRow

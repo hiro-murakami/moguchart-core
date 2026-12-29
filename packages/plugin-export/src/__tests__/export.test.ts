@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { GanttChartElement } from '@mogura/moguchart-core'
-import { exportPlugin, exportChart } from '../index'
+import { exportPlugin, exportChart, computePdfTileLayout, resolveSafeExportScale } from '../index.js'
 
 // Window.matchMediaのモック
 const matchMediaMock = vi.fn()
@@ -101,5 +101,61 @@ describe('@mogura/moguchart-plugin-export', () => {
     expect(result).toBeDefined()
     expect(typeof result).toBe('string')
     expect((result as string).startsWith('data:image/png')).toBe(true)
+  })
+
+  it('resolveSafeExportScale clamps scale when dimensions exceed safe canvas limits', () => {
+    const normal = resolveSafeExportScale(1000, 800, 2)
+    expect(normal).toEqual({ scale: 2, clamped: false })
+
+    const huge = resolveSafeExportScale(12000, 6000, 2)
+    expect(huge.clamped).toBe(true)
+    expect(huge.scale).toBeLessThan(2)
+    expect(huge.scale).toBeGreaterThanOrEqual(0.25)
+  })
+
+  it('computePdfTileLayout tiles wide/tall charts along row boundaries with header repetition', () => {
+    const layout = computePdfTileLayout({
+      totalWidth: 2400,
+      totalHeight: 1600,
+      calendarHeight: 60,
+      rowHeaderWidth: 200,
+      rowBottoms: Array.from({ length: 30 }, (_, i) => (i + 1) * 50),
+      pageSize: 'a4',
+      orientation: 'landscape',
+      repeatCalendarHeader: true,
+      repeatRowHeader: true,
+      marginMm: 10,
+    })
+
+    expect(layout.orientation).toBe('l')
+    expect(layout.pageWidthMm).toBe(297)
+    expect(layout.pageHeightMm).toBe(210)
+    expect(layout.tiles.length).toBeGreaterThan(2)
+
+    const maxRowPage = Math.max(...layout.tiles.map((t) => t.rowPage))
+    const maxColPage = Math.max(...layout.tiles.map((t) => t.colPage))
+    expect(maxRowPage).toBeGreaterThanOrEqual(1)
+    expect(maxColPage).toBeGreaterThanOrEqual(1)
+
+    for (const tile of layout.tiles) {
+      expect(tile.includeCalendarHeader).toBe(true)
+      expect(tile.includeRowHeader).toBe(true)
+    }
+
+    // repeatCalendarHeader/repeatRowHeader を false にした場合は 2枚目以降で除外される
+    const noRepeat = computePdfTileLayout({
+      totalWidth: 2400,
+      totalHeight: 1600,
+      calendarHeight: 60,
+      rowHeaderWidth: 200,
+      rowBottoms: Array.from({ length: 30 }, (_, i) => (i + 1) * 50),
+      pageSize: 'a4',
+      orientation: 'landscape',
+      repeatCalendarHeader: false,
+      repeatRowHeader: false,
+    })
+    const secondRowSecondCol = noRepeat.tiles.find((t) => t.rowPage === 1 && t.colPage === 1)
+    expect(secondRowSecondCol?.includeCalendarHeader).toBe(false)
+    expect(secondRowSecondCol?.includeRowHeader).toBe(false)
   })
 })

@@ -122,6 +122,8 @@ let rowHeaderWidth = 200
 let rowHeaderResizable = true
 let isReadOnly = false
 let tooltipDelay = 500
+let cursorTooltip = true
+let stickyBarLabel = true
 let showDragInfoOverlay = true
 let theme: 'light' | 'dark' | undefined = undefined // Default to Auto (System)
 let enableRowReordering = true
@@ -532,6 +534,7 @@ const renderApp = () => {
       margin: barMargin,
       cornerRadius: barCornerRadius,
       labelPosition: barLabelPosition,
+      stickyLabel: stickyBarLabel,
     },
     rowHeader: {
       width: rowHeaderWidth,
@@ -622,6 +625,11 @@ const renderApp = () => {
     },
     readOnly: isReadOnly,
     tooltipDelay,
+    tooltip: {
+      delay: tooltipDelay,
+      position: cursorTooltip ? 'cursor' : 'bar-center',
+      showHolidayTooltip: true,
+    },
     showDragInfoOverlay,
     theme,
     customTheme,
@@ -1740,6 +1748,26 @@ const renderApp = () => {
                             ${[0, 500, 1000].map((d) => html`<option value="${d}" ?selected="${tooltipDelay === d}">${d}ms</option>`)}
                           </select>
                         </span>
+                        <label class="toggle-label">
+                          <input type="checkbox" .checked="${cursorTooltip}" @change="${(e: Event) => { cursorTooltip = (e.target as HTMLInputElement).checked; renderApp() }}" />
+                          <span class="toggle-track"></span>
+                          ${t.cursorTooltip}
+                        </label>
+                        <label class="toggle-label">
+                          <input type="checkbox" .checked="${stickyBarLabel}" @change="${(e: Event) => { stickyBarLabel = (e.target as HTMLInputElement).checked; renderApp() }}" />
+                          <span class="toggle-track"></span>
+                          ${t.stickyBarLabel}
+                        </label>
+                        <button
+                          class="export-btn"
+                          style="background: #0284c7; padding: 3px 8px; font-size: 11px;"
+                          @click="${() => {
+                            const chart = document.getElementById('gantt-chart-instance') as GanttChartElement
+                            chart?.scrollToToday({ align: 'center', behavior: 'smooth' })
+                          }}"
+                        >
+                          📅 ${t.scrollToToday}
+                        </button>
                       </div>
                     `
                   : activeSettingsTab === 'calendar'

@@ -1,3 +1,4 @@
+import { addCalendarDays, diffExactCalendarDays } from './date-utils.js'
 import type {
   AutoScheduleCalendarMode,
   AutoScheduleMode,
@@ -333,8 +334,10 @@ export function countWorkingDays(
   end: Date,
   options?: AutoScheduleOptions,
 ): number {
-  const startMs = start instanceof Date ? start.getTime() : new Date(start as any).getTime()
-  const endMs = end instanceof Date ? end.getTime() : new Date(end as any).getTime()
+  const startDateObj = start instanceof Date ? start : new Date(start as any)
+  const endDateObj = end instanceof Date ? end : new Date(end as any)
+  const startMs = startDateObj.getTime()
+  const endMs = endDateObj.getTime()
   if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs <= startMs) {
     return 0
   }
@@ -343,7 +346,7 @@ export function countWorkingDays(
     options?.calendarMode ?? (options?.isHoliday ? 'weekends-holidays' : 'weekends')
 
   if (effectiveMode === 'calendar') {
-    return Math.max(1, Math.round((endMs - startMs) / MS_PER_DAY))
+    return Math.max(1, Math.round(diffExactCalendarDays(startDateObj, endDateObj)))
   }
 
   const isNonWorkingDay = createNonWorkingDayChecker(
@@ -352,7 +355,7 @@ export function countWorkingDays(
     options?.nonWorkingDays,
   )
   if (!isNonWorkingDay) {
-    return Math.max(1, Math.round((endMs - startMs) / MS_PER_DAY))
+    return Math.max(1, Math.round(diffExactCalendarDays(startDateObj, endDateObj)))
   }
 
   let workingMs = 0
@@ -384,7 +387,8 @@ export function addWorkingDays(
   workingDays: number,
   options?: AutoScheduleOptions,
 ): Date {
-  const startMs = start instanceof Date ? start.getTime() : new Date(start as any).getTime()
+  const startDateObj = start instanceof Date ? start : new Date(start as any)
+  const startMs = startDateObj.getTime()
   if (Number.isNaN(startMs) || workingDays === 0) {
     return new Date(startMs)
   }
@@ -392,9 +396,8 @@ export function addWorkingDays(
   const effectiveMode: AutoScheduleCalendarMode =
     options?.calendarMode ?? (options?.isHoliday ? 'weekends-holidays' : 'weekends')
 
-  const deltaMs = workingDays * MS_PER_DAY
   if (effectiveMode === 'calendar') {
-    return new Date(startMs + deltaMs)
+    return addCalendarDays(startDateObj, workingDays)
   }
 
   const isNonWorkingDay = createNonWorkingDayChecker(
@@ -403,9 +406,10 @@ export function addWorkingDays(
     options?.nonWorkingDays,
   )
   if (!isNonWorkingDay) {
-    return new Date(startMs + deltaMs)
+    return addCalendarDays(startDateObj, workingDays)
   }
 
+  const deltaMs = workingDays * MS_PER_DAY
   return new Date(addWorkingTimeMs(startMs, deltaMs, isNonWorkingDay))
 }
 

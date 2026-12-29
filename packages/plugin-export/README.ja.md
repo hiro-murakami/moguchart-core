@@ -83,6 +83,12 @@ chart.use(
 | `scale` | `number` | `2` | PNG 出力時の解像度倍率 |
 | `splitHeight` | `number` | 未指定 | 指定ピクセル数で縦に分割し、分割位置にカレンダーヘッダーを挿入 |
 | `normalizeZoom` | `boolean` | `true` | エクスポート時に一時的にズーム倍率を100%（標準スケール）に正規化して出力 |
+| `pageSize` | `'auto' \| 'a4' \| 'a3' \| 'letter'` | `'auto'` | PDF 用紙サイズ。`'a4'` / `'a3'` / `'letter'` 指定時は行境界・横幅に応じて複数ページへタイル分割 |
+| `orientation` | `'auto' \| 'landscape' \| 'portrait'` | `'auto'` | PDF の向き |
+| `repeatCalendarHeader` | `boolean` | `true` | マルチページ PDF 分割時に各ページ上部へカレンダーヘッダーを再掲するか |
+| `repeatRowHeader` | `boolean` | `true` | マルチページ PDF の横分割時に各ページ左端へ行ヘッダーを再掲するか |
+| `margin` | `number` | `10` | マルチページ PDF のページ余白 (mm) |
+| `maxCanvasPixels` | `number` | `67108864` | 巨大チャート描画時の Canvas 総ピクセル上限ガード（超過時は自動的にスケール縮小） |
 
 ## ライセンス
 

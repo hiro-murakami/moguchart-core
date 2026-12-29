@@ -76,6 +76,14 @@ export interface ExportExcelOptions {
   frozenColumns?: number
   /** 文字列セルの先頭数式文字（=, +, -, @）を無害化するか (デフォルト: true) */
   sanitizeFormulas?: boolean
+  /** 画面上のフィルタ設定（chart.getFilter()）を出力行へ反映するか (デフォルト: false) */
+  respectFilter?: boolean
+  /** 画面上の WBS 折りたたみ状態を出力行へ反映するか (デフォルト: false) */
+  respectCollapsed?: boolean
+  /** 非営業日とする曜日配列 (0=日曜..6=土曜。未指定時は chart.option.calendar.nonWorkingDays を参照) */
+  nonWorkingDays?: number[]
+  /** calendar.timeRanges（期間ハイライト）をタイムライン背景へ反映するか (デフォルト: false) */
+  showTimeRanges?: boolean
   /** 自動ダウンロードを実行するか (デフォルト: true。ブラウザ環境のみ有効) */
   download?: boolean
 }
@@ -114,6 +122,14 @@ export interface ExcelPluginConfig {
   holidayColor?: string
   /** 文字列セルの先頭数式文字（=, +, -, @）を無害化するか (デフォルト: true) */
   sanitizeFormulas?: boolean
+  /** 画面上のフィルタ設定を出力行へ反映するか (デフォルト: false) */
+  respectFilter?: boolean
+  /** 画面上の WBS 折りたたみ状態を出力行へ反映するか (デフォルト: false) */
+  respectCollapsed?: boolean
+  /** 非営業日とする曜日配列 */
+  nonWorkingDays?: number[]
+  /** calendar.timeRanges をタイムライン背景へ反映するか (デフォルト: false) */
+  showTimeRanges?: boolean
 }
 
 declare module '@mogura/moguchart-core' {

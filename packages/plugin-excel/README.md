@@ -113,9 +113,13 @@ await chart.exportExcel({ locale: 'fr' })
 | `themeColor` | `string` | `'#3B82F6'` | Theme color for header & bars |
 | `isHoliday` | `GanttHolidayChecker` | Auto-detect | Holiday judgment function returning `boolean` or `{ name?, color? }` (auto-detected from `chart.option.calendar.isHoliday`) |
 | `holidayColor` | `string` | `'#FEE2E2'` | Background color for holiday and Sunday columns (applies to day scale only) |
-| `columns` | `ExcelExportColumn[] \| ((defaultColumns: ExcelExportColumn[]) => ExcelExportColumn[])` | Standard cols | Custom column definitions (supports `pinned: true \| 'left'` for frozen left columns) or a mapper function receiving default columns |
+| `columns` | `ExcelExportColumn[] \| ((defaultColumns: ExcelExportColumn[]) => ExcelExportColumn[])` | Standard cols | Custom column definitions (`pinned: true \| 'left'` supported; built-in keys: `taskNo`, `wbs`, `rowName`, `taskName`, `start`, `end`, `duration`, `workingDays`, `deadline`, `totalFloat`, `freeFloat`, `baselineStart`, `baselineEnd`, `progress`, `dependencies`) or a mapper function receiving default columns |
 | `frozenColumns` | `number` | Auto-detect | Number of frozen worksheet columns (`xSplit`). Defaults to `pinned` columns in `columns`, pinned columns in `chart.option.grid.columns`, or all table columns |
 | `sanitizeFormulas` | `boolean` | `true` | Neutralize leading formula trigger characters (`=`, `+`, `-`, `@`) in string cells |
+| `respectFilter` | `boolean` | `false` | Apply active chart filter (`chart.getFilter()` / `option.filter`) to exported rows |
+| `respectCollapsed` | `boolean` | `false` | Omit collapsed WBS descendant rows from export |
+| `nonWorkingDays` | `number[]` | Inherited | Non-working weekdays (0=Sun..6=Sat). Defaults to `chart.option.calendar.nonWorkingDays` |
+| `showTimeRanges` | `boolean` | `false` | Shade timeline cells matching `chart.option.calendar.timeRanges` |
 | `download` | `boolean` | `true` | Auto-trigger file download |
 
 ## License

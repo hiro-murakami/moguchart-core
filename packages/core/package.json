@@ -50,11 +50,15 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/moguchart-core.mjs",
       "require": "./dist/moguchart-core.umd.js"
+    },
+    "./utils": {
+      "types": "./dist/utils-entry.d.ts",
+      "import": "./dist/utils.mjs"
     }
   },
   "scripts": {
     "dev": "vite",
-    "build": "vite build && pnpm exec tsc -p tsconfig.build.json",
+    "build": "vite build && vite build --config vite.utils.config.ts && pnpm exec tsc -p tsconfig.build.json",
     "build:demo": "BUILD_MODE=demo vite build && pnpm exec tsc",
     "preview": "vite preview",
     "prepublishOnly": "pnpm run build",

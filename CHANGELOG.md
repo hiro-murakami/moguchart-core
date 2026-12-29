@@ -5,6 +5,43 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.12.0] - 2026-12-29
+
+### Added
+
+- **Enhanced Tooltip Engine (`option.tooltip`) & Holiday Tooltips**:
+  - Added `GanttChartOptionTooltip` (`enabled`, `delay`, `position: 'bar-center' | 'cursor'`, `interactive: boolean | ((task) => boolean)`, `hideDelay`, `viewportMargin`, `showHolidayTooltip`) with full backward compatibility with `option.showTooltip` / `option.tooltipDelay`.
+  - Added cursor-tracking X positioning with direct DOM updates (zero Lit re-renders) and viewport clamping (`ResizeObserver`), hover-retained interactive tooltips with transparent hover bridge, native holiday name tooltips on calendar day cells, and public `chart.hideTooltip()` API.
+- **Sticky Bar Labels for Long-Duration Tasks (`option.bar.stickyLabel` / `task.stickyLabel`)**:
+  - Added opt-in sticky bar labels that track the visible left edge (synced to `--moguchart-row-header-width`) while horizontally scrolling long task bars, automatically reverting to standard placement during PNG/PDF export.
+- **Navigation & Viewport Public APIs**:
+  - Added `scrollToDate()`, `scrollToToday()`, `scrollToRow()`, `expandToRow()`, and `getViewportState()` to `GanttChartElement` (extracted into `ViewportController`) and exposed them along with `hideTooltip()`, `clearTooltip()`, `getDateX()`, and `getScrollContainer()` in `@mogura/moguchart-vue`.
+- **Developer Experience, Styling & Grid Editor Enhancements**:
+  - Exposed Shadow DOM **`::part()`** attributes (`scroll-container`, `calendar`, `calendar-header`, `calendar-cell`, `row`, `row-header`, `grid-cell`, `grid-footer`, `bar`, `bar-label`, `progress-bar`, `baseline-bar`, `float-bar`, `deadline-marker`, `milestone`, `marker`, `time-range`, `tooltip`, `drag-overlay`, `minimap`, `dependency-svg`, `progress-line-svg`) with `exportparts` forwarding.
+  - Added second-argument render context (`isExporting`, `theme`, `option`, `row`, `width`, `level`, `wbsCode`) to `customRendering.barContent`, `customRendering.tooltip`, and `customRendering.rowHeaderContent`.
+  - Added `onChange` and `theme` to `GanttCellEditorContext`, and introduced the built-in **`editor: 'multiselect'`** grid cell editor (searchable checkbox popover with chip display and keyboard navigation).
+  - Added single-source `GanttChartEventMap` & `GANTT_CHART_EVENT_NAMES` with typed `addEventListener` / `removeEventListener` overloads on `GanttChartElement`, unified `meta?: Record<string, unknown>` across `GanttTask`, `GanttRow`, and `GanttMarker`, and added `@mogura/moguchart-core/utils` pure calculation subpath export (~26 KB gzip).
+  - Added full `MoguchartLocale.history` localization for all Undo/Redo command descriptions across `jaLocale` and `enLocale`.
+  - Added DST-safe calendar date utilities (`diffCalendarDays`, `diffExactCalendarDays`, `addCalendarDays`) and applied them across coordinate, duration, and working-day calculations.
+- **Export & Excel Plugin Feature Parity**:
+  - **`@mogura/moguchart-plugin-excel`**: Added built-in column keys (`workingDays`, `deadline`, `totalFloat`, `freeFloat`, `baselineStart`, `baselineEnd`), `respectFilter`, `respectCollapsed`, custom `nonWorkingDays` inheritance, holiday metadata colors, and `showTimeRanges` support across `ja` / `en` / `zh` locales.
+  - **`@mogura/moguchart-plugin-export`**: Added multi-page tiled PDF export (`pageSize: 'a4' | 'a3' | 'letter'`, `orientation`, `repeatCalendarHeader`, `repeatRowHeader`, `margin`), `computePdfTileLayout()`, and `resolveSafeExportScale()` canvas dimension guard.
+- **Keyboard Enhancements**:
+  - Added `Ctrl/Cmd + + / -` zoom keyboard shortcuts, `Alt + Shift + ArrowLeft / ArrowRight` task keyboard resizing (with constraint clamping, auto-schedule, and Undo/Redo), and `Home` / `End` / `PageUp` / `PageDown` grid cell navigation.
+
+### Changed
+
+- **Component Refactoring & Wrapper Parity Guards**:
+  - Extracted static CSS modules (`gantt-bar-styles.ts`, `gantt-row-styles.ts`, `gantt-calendar-styles.ts`), `gantt-row-editor.ts`, and `ViewportController` to reduce component complexity while preserving 100% API compatibility.
+  - Added automated 1:1 event parity tests between `@mogura/moguchart-core`, `@mogura/moguchart-react`, and `@mogura/moguchart-vue`.
+
+### Fixed
+
+- **Keyboard Task Move Undo/Redo Recording**: Fixed `Shift + Arrow` task movement in `KeyboardController` to record commands via `applyRowsChangeWithCommand()` instead of mutating `rows` directly.
+- **Unmount Lifecycle Safety**: Added active session cleanup registries in `gantt-bar`, `gantt-calendar`, and `gantt-row` to guarantee removal of global window listeners, auto-scroll timers, and floating editor popovers on `disconnectedCallback`.
+
+---
+
 ## [1.11.0] - 2026-12-29
 
 ### Added

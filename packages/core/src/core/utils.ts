@@ -2,6 +2,10 @@ import {
   normalizeDependencyLink,
   resolveHolidayMeta,
 } from './auto-schedule.js'
+import {
+  addCalendarDays,
+  diffExactCalendarDays,
+} from './date-utils.js'
 import type {
   GanttHolidayChecker,
   GanttRow,
@@ -56,8 +60,7 @@ export const dateToX = (date: Date, startDate: Date, pxPerDay: number, pxPerMont
     return (monthDiff + targetFraction - startFraction) * pxPerMonth
   }
 
-  const diffTime = date.getTime() - startDate.getTime()
-  const diffDays = diffTime / (1000 * 60 * 60 * 24)
+  const diffDays = diffExactCalendarDays(startDate, date)
   return diffDays * pxPerDay
 }
 
@@ -100,7 +103,7 @@ export const xToDate = (x: number, startDate: Date, pxPerDay: number, pxPerMonth
   }
 
   const diffDays = x / pxPerDay
-  return new Date(startDate.getTime() + diffDays * 24 * 60 * 60 * 1000)
+  return addCalendarDays(startDate, diffDays)
 }
 
 /**
@@ -395,7 +398,7 @@ export function getTotalDays(start: Date, end: Date): number {
   const startMs = start.getTime()
   const endMs = end.getTime()
   if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs <= startMs) return 0
-  const diffDays = (endMs - startMs) / (1000 * 60 * 60 * 24)
+  const diffDays = diffExactCalendarDays(start, end)
   return Math.min(diffDays, MAX_CALENDAR_DAYS)
 }
 
@@ -538,18 +541,20 @@ export function calculateTaskDelay(task: GanttTask): {
     }
   }
 
-  const actualEndTime = task.end instanceof Date ? task.end.getTime() : new Date(task.end).getTime()
-  const baselineEndTime =
-    task.baseline.end instanceof Date ? task.baseline.end.getTime() : new Date(task.baseline.end).getTime()
+  const actualEndDate = task.end instanceof Date ? task.end : new Date(task.end)
+  const baselineEndDate =
+    task.baseline.end instanceof Date ? task.baseline.end : new Date(task.baseline.end)
+  const actualEndTime = actualEndDate.getTime()
+  const baselineEndTime = baselineEndDate.getTime()
 
   const diffMs = actualEndTime - baselineEndTime
-  const oneDayMs = 1000 * 60 * 60 * 24
+  const exactDays = diffExactCalendarDays(baselineEndDate, actualEndDate)
 
   if (diffMs > 0) {
     return {
       isDelayed: true,
       delayMs: diffMs,
-      delayDays: Math.round((diffMs / oneDayMs) * 10) / 10,
+      delayDays: Math.round(exactDays * 10) / 10,
       isAhead: false,
       aheadMs: 0,
       aheadDays: 0,
@@ -562,7 +567,7 @@ export function calculateTaskDelay(task: GanttTask): {
       delayDays: 0,
       isAhead: true,
       aheadMs,
-      aheadDays: Math.round((aheadMs / oneDayMs) * 10) / 10,
+      aheadDays: Math.round(Math.abs(exactDays) * 10) / 10,
     }
   }
 
@@ -662,9 +667,11 @@ export function calculateTaskDeadline(task: GanttTask): {
     }
   }
 
-  const actualEndTime = task.end instanceof Date ? task.end.getTime() : new Date(task.end).getTime()
-  const deadlineTime =
-    task.deadline instanceof Date ? task.deadline.getTime() : new Date(task.deadline).getTime()
+  const actualEndDate = task.end instanceof Date ? task.end : new Date(task.end)
+  const deadlineDate =
+    task.deadline instanceof Date ? task.deadline : new Date(task.deadline)
+  const actualEndTime = actualEndDate.getTime()
+  const deadlineTime = deadlineDate.getTime()
 
   if (Number.isNaN(actualEndTime) || Number.isNaN(deadlineTime)) {
     return {
@@ -678,14 +685,14 @@ export function calculateTaskDeadline(task: GanttTask): {
   }
 
   const diffMs = actualEndTime - deadlineTime
-  const oneDayMs = 1000 * 60 * 60 * 24
+  const exactDays = diffExactCalendarDays(deadlineDate, actualEndDate)
 
   if (diffMs > 0) {
     return {
       hasDeadline: true,
       isOverdue: true,
       overdueMs: diffMs,
-      overdueDays: Math.round((diffMs / oneDayMs) * 10) / 10,
+      overdueDays: Math.round(exactDays * 10) / 10,
       remainingMs: 0,
       remainingDays: 0,
     }
@@ -697,7 +704,7 @@ export function calculateTaskDeadline(task: GanttTask): {
       overdueMs: 0,
       overdueDays: 0,
       remainingMs,
-      remainingDays: Math.round((remainingMs / oneDayMs) * 10) / 10,
+      remainingDays: Math.round(Math.abs(exactDays) * 10) / 10,
     }
   }
 
