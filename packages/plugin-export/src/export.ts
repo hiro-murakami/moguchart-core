@@ -211,12 +211,45 @@ export function computePdfTileLayout(params: {
   }
 }
 
-/** データURL のファイルダウンロードをトリガーする */
+/** データURL のファイルダウンロードをトリガーする（巨大PNGでも安定するようBlob URL経由でダウンロード） */
 function triggerDownload(dataUrl: string, filename: string): void {
   const a = document.createElement('a')
-  a.href = dataUrl
+  let objectUrl: string | null = null
+  try {
+    if (
+      dataUrl.startsWith('data:') &&
+      typeof URL !== 'undefined' &&
+      typeof URL.createObjectURL === 'function' &&
+      typeof atob === 'function'
+    ) {
+      const commaIdx = dataUrl.indexOf(',')
+      if (commaIdx !== -1) {
+        const header = dataUrl.slice(0, commaIdx)
+        const mimeMatch = header.match(/^data:([^;]+);base64$/i)
+        if (mimeMatch) {
+          const binary = atob(dataUrl.slice(commaIdx + 1))
+          const bytes = new Uint8Array(binary.length)
+          for (let i = 0; i < binary.length; i++) {
+            bytes[i] = binary.charCodeAt(i)
+          }
+          const blob = new Blob([bytes], { type: mimeMatch[1] })
+          objectUrl = URL.createObjectURL(blob)
+        }
+      }
+    }
+  } catch {
+    objectUrl = null
+  }
+  a.href = objectUrl || dataUrl
   a.download = filename
+  a.style.display = 'none'
+  document.body.appendChild(a)
   a.click()
+  a.remove()
+  if (objectUrl) {
+    const urlToRevoke = objectUrl
+    setTimeout(() => URL.revokeObjectURL(urlToRevoke), 60_000)
+  }
 }
 
 /**
@@ -272,6 +305,7 @@ export async function exportGanttWithHtml2Canvas(
     scrollY: 0,
     x: 0,
     y: 0,
+    useCORS: true,
     logging: false,
   })
 

@@ -18,6 +18,101 @@ export interface ExportPluginConfig {
 }
 
 /**
+ * Shadow DOM を再帰的に走査し、すべての <img> 要素を収集する
+ */
+function collectShadowImages(root: DocumentFragment | HTMLElement | null | undefined, out: HTMLImageElement[] = []): HTMLImageElement[] {
+  if (!root) return out
+  const elements = root.querySelectorAll('*')
+  for (let i = 0; i < elements.length; i++) {
+    const el = elements[i] as HTMLElement
+    if (el.tagName === 'IMG') {
+      out.push(el as HTMLImageElement)
+    }
+    if (el.shadowRoot) {
+      collectShadowImages(el.shadowRoot, out)
+    }
+  }
+  return out
+}
+
+/**
+ * エクスポート展開後の子コンポーネント（gantt-row / gantt-bar 等）の描画完了と、
+ * Shadow DOM 内に含まれるすべての <img> のロード・デコード完了を待機する
+ */
+async function waitForChartRenderAndImages(chart: GanttChartElement, timeoutMs = 5000): Promise<void> {
+  await chart.updateComplete
+
+  // 子 Lit 要素 (gantt-calendar / gantt-row) の updateComplete を待機
+  const root = chart.shadowRoot
+  if (root) {
+    const childHosts = Array.from(root.querySelectorAll('gantt-calendar, gantt-row')) as Array<
+      HTMLElement & { updateComplete?: Promise<unknown> }
+    >
+    await Promise.all(childHosts.map((el) => el.updateComplete).filter(Boolean))
+
+    // 孫 Lit 要素 (gantt-bar) の updateComplete を待機
+    const barHosts: Array<Promise<unknown>> = []
+    for (const host of childHosts) {
+      if (!host.shadowRoot) continue
+      const bars = host.shadowRoot.querySelectorAll('gantt-bar')
+      for (let i = 0; i < bars.length; i++) {
+        const bar = bars[i] as HTMLElement & { updateComplete?: Promise<unknown> }
+        if (bar.updateComplete) barHosts.push(bar.updateComplete)
+      }
+    }
+    if (barHosts.length > 0) {
+      await Promise.all(barHosts)
+    }
+
+    // Shadow DOM 内の全 <img> のロード・デコード完了を待機（タイムアウト付き）
+    const images = collectShadowImages(root)
+    if (images.length > 0) {
+      const waitOne = (img: HTMLImageElement): Promise<void> => {
+        if (!img.getAttribute('src') && !img.src) return Promise.resolve()
+        if (img.complete) {
+          if (img.naturalWidth > 0 && typeof img.decode === 'function') {
+            return img.decode().catch(() => {})
+          }
+          return Promise.resolve()
+        }
+        return new Promise<void>((resolve) => {
+          const done = () => {
+            img.removeEventListener('load', onLoad)
+            img.removeEventListener('error', done)
+            resolve()
+          }
+          const onLoad = () => {
+            img.removeEventListener('load', onLoad)
+            img.removeEventListener('error', done)
+            if (typeof img.decode === 'function') {
+              img.decode().catch(() => {}).finally(() => resolve())
+            } else {
+              resolve()
+            }
+          }
+          img.addEventListener('load', onLoad, { once: true })
+          img.addEventListener('error', done, { once: true })
+        })
+      }
+
+      const allLoaded = Promise.all(images.map(waitOne)).then(() => {})
+      if (timeoutMs > 0) {
+        let timerId: ReturnType<typeof setTimeout> | undefined
+        const timeout = new Promise<void>((resolve) => {
+          timerId = setTimeout(resolve, timeoutMs)
+        })
+        await Promise.race([allLoaded, timeout])
+        if (timerId !== undefined) clearTimeout(timerId)
+      } else {
+        await allLoaded
+      }
+    }
+  }
+
+  await new Promise((r) => requestAnimationFrame(r))
+}
+
+/**
  * ガントチャートのエクスポート（PNG/PDF）プラグイン
  */
 export function exportPlugin(config?: ExportPluginConfig): GanttPlugin<ExportPluginConfig> {
@@ -48,8 +143,7 @@ export function exportPlugin(config?: ExportPluginConfig): GanttPlugin<ExportPlu
         }
 
         ;(chart as any).isExporting = true
-        await chart.updateComplete
-        await new Promise((r) => requestAnimationFrame(r))
+        await waitForChartRenderAndImages(chart)
         try {
           const finalOptions: ExportImageOptions = {
             scale: mergedConfig.defaultScale ?? 2,
@@ -115,8 +209,7 @@ export async function exportChart(
   }
 
   ;(chart as any).isExporting = true
-  await chart.updateComplete
-  await new Promise((r) => requestAnimationFrame(r))
+  await waitForChartRenderAndImages(chart)
   try {
     return await exportGanttWithHtml2Canvas(chart, format, options)
   } finally {

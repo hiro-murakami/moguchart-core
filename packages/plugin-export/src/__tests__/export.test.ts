@@ -103,6 +103,50 @@ describe('@mogura/moguchart-plugin-export', () => {
     expect((result as string).startsWith('data:image/png')).toBe(true)
   })
 
+  it('passes useCORS: true to html2canvas and waits for Shadow DOM images before capture', async () => {
+    const html2canvasMock = (await import('html2canvas-pro')).default as unknown as ReturnType<typeof vi.fn>
+    let imgLoadedBeforeCapture = false
+    let pendingImg: HTMLImageElement | null = null
+
+    element.option = {
+      ...element.option,
+      customRendering: {
+        barContent: () => {
+          const img = document.createElement('img')
+          img.setAttribute('src', 'https://example.com/task-thumb.png')
+          Object.defineProperty(img, 'complete', { configurable: true, get: () => imgLoadedBeforeCapture })
+          Object.defineProperty(img, 'naturalWidth', { configurable: true, get: () => (imgLoadedBeforeCapture ? 64 : 0) })
+          pendingImg = img
+          return img
+        },
+      },
+    }
+    element.use(exportPlugin())
+    await element.updateComplete
+
+    let observedLoadedAtCapture = false
+    html2canvasMock.mockImplementationOnce((_targetEl: HTMLElement, options: any) => {
+      observedLoadedAtCapture = imgLoadedBeforeCapture
+      expect(options.useCORS).toBe(true)
+      const canvas = document.createElement('canvas')
+      canvas.width = options.width || 800
+      canvas.height = options.height || 600
+      canvas.toDataURL = vi.fn((type?: string) => `data:${type || 'image/png'};base64,mockData`)
+      return Promise.resolve(canvas)
+    })
+
+    const exportPromise = element.exportImage('png', { download: false })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(html2canvasMock).not.toHaveBeenCalled()
+
+    imgLoadedBeforeCapture = true
+    pendingImg?.dispatchEvent(new Event('load'))
+
+    await exportPromise
+    expect(html2canvasMock).toHaveBeenCalledTimes(1)
+    expect(observedLoadedAtCapture).toBe(true)
+  })
+
   it('resolveSafeExportScale clamps scale when dimensions exceed safe canvas limits', () => {
     const normal = resolveSafeExportScale(1000, 800, 2)
     expect(normal).toEqual({ scale: 2, clamped: false })
