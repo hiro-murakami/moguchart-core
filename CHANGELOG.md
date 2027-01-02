@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.12.0] - 2026-12-29
+## [1.12.0] - 2027-01-02
 
 ### Added
 
@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Export Plugin CORS, Shadow DOM Image Waiting & Blob URL PNG Download (`@mogura/moguchart-plugin-export`)**: Enabled `useCORS: true` in `html2canvas` rendering, awaited child Lit element rendering and all `<img>` load/decode completion across nested Shadow DOM trees before capturing, and switched PNG download triggering to Blob URLs for reliable downloads of large images.
 - **Keyboard Task Move Undo/Redo Recording**: Fixed `Shift + Arrow` task movement in `KeyboardController` to record commands via `applyRowsChangeWithCommand()` instead of mutating `rows` directly.
 - **Unmount Lifecycle Safety**: Added active session cleanup registries in `gantt-bar`, `gantt-calendar`, and `gantt-row` to guarantee removal of global window listeners, auto-scroll timers, and floating editor popovers on `disconnectedCallback`.
 

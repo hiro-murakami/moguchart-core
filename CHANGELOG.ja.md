@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.12.0] - 2026-12-29
+## [1.12.0] - 2027-01-02
 
 ### Added
 
@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **エクスポートプラグインの CORS 有効化・Shadow DOM 内画像ロード待機・Blob URL による PNG ダウンロード (`@mogura/moguchart-plugin-export`)**: `html2canvas` 実行時に `useCORS: true` を有効化し、キャプチャ前に子 Lit 要素の描画完了およびネストされた Shadow DOM 内全 `<img>` 要素のロード・デコード完了を待機するよう修正。また、大規模 PNG でも安定してダウンロードできるよう Blob URL 経由のダウンロード処理へ変更。
 - **キーボードタスク移動の Undo/Redo 未記録不具合を修正**: `KeyboardController` の `Shift + 矢印` 移動を `applyRowsChangeWithCommand()` 経由へ変更し、履歴コマンドとして確実に記録されるよう修正。
 - **アンマウント時のリスナー／タイマー／ポップオーバー安全性強化**: ドラッグ・リサイズ・セル編集の途中で要素が DOM から切り離された際（`disconnectedCallback`）に `window` リスナー・オートスクロールタイマー・フローティングポップオーバーが確実に解放されるよう修正。
 
